@@ -55,7 +55,8 @@
           "devices": "Home devices",
           "tools": "Edit mappings and lock controls",
           "files": "Import, backup and restore",
-          "learn": "Learn from one action"
+          "learn": "Learn from one action",
+          "read_levels": "Refresh dimmer levels"
         }
       },
       "panel": {
@@ -116,7 +117,7 @@
       },
       "upload": {
         "title": "Import a mapping",
-        "description": "Choose a local file up to 4 MiB in one of these formats {formats}. Remove secrets first. Native TP4 and TP5 files are unsupported. A preview follows.",
+        "description": "Choose a local file up to 4 MiB in {formats}. Remove secrets first, including from source code. Native TP4 and TP5 files are unsupported. Review before importing.",
         "data": {
           "file": "File"
         }
@@ -275,6 +276,17 @@
         "data": {
           "devices": "Suggested devices"
         }
+      },
+      "read_levels": {
+        "title": "Refresh dimmer levels",
+        "description": "Send read-only queries for up to {limit} approved dimmers. Repeat to continue through the list. Brightness will not change."
+      },
+      "source_panel": {
+        "title": "Choose a panel in the source file",
+        "description": "Found {count} panels. Each panel number is followed by its address count. Skipped {skipped} events. This selection only filters addresses for import. It never assigns the HA panel number.",
+        "data": {
+          "source_panel": "Panel number and address count"
+        }
       }
     },
     "abort": {
@@ -289,7 +301,9 @@
       "device_limit": "Up to 128 devices per entry.",
       "in_use": "A device uses this mapping. Reassign its link or remove the device first.",
       "need_buttons": "Map at least {count} distinct buttons first, manually or by import. Pending controls also work.",
-      "need_temperature": "Add a temperature sensor and a bounded whole-degree Celsius number for the target."
+      "need_temperature": "Add a temperature sensor and a bounded whole-degree Celsius number for the target.",
+      "read_complete": "Received fresh reports from {count} dimmers in this batch.",
+      "read_unavailable": "Refresh unavailable. Check the connection and approved dimmers and try again."
     },
     "error": {
       "invalid_item": "Choose a type and a name of 1 to 75 characters.",

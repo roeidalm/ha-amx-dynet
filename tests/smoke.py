@@ -87,7 +87,7 @@ async def run(hass):
         assert entry.state.name == "LOADED", entry.state
         return entry
 
-    async def options(entry, step, *inputs):
+    async def open_option(entry, step):
         menu = await manager.options.async_init(entry.entry_id)
         if step not in menu["menu_options"]:
             parent = (
@@ -102,29 +102,39 @@ async def run(hass):
                 menu["flow_id"], {"next_step_id": parent}
             )
         assert step in menu["menu_options"], menu
-        form = await manager.options.async_configure(
+        return await manager.options.async_configure(
             menu["flow_id"], {"next_step_id": step}
         )
+
+    async def submit(form, row):
+        assert form["type"] == "form", form
+        schema = FlowManagerIndexView(manager.options)._prepare_result_json(form)[
+            "data_schema"
+        ]
+        json.dumps(schema)
+        return await manager.options.async_configure(form["flow_id"], row)
+
+    async def options(entry, step, *inputs):
+        form = await open_option(entry, step)
         for row in inputs:
-            assert form["type"] == "form", form
-            schema = FlowManagerIndexView(manager.options)._prepare_result_json(form)[
-                "data_schema"
-            ]
-            json.dumps(schema)
-            form = await manager.options.async_configure(form["flow_id"], row)
+            form = await submit(form, row)
         assert form["type"] == "create_entry", form
         await hass.async_block_till_done()
 
-    async def upload(entry, path, exclude):
+    def stage_upload(name, raw):
         # Stage bytes under HA's real upload lifecycle, without binding an HTTP port.
         uid = uuid4().hex
         base = Path(hass.config.config_dir) / "uploads"
-        data = file_upload.FileUploadData(base, {uid: path.name})
+        data = file_upload.FileUploadData(base, {uid: name})
         hass.data["file_upload"] = data
         (base / uid).mkdir(parents=True)
-        (base / uid / path.name).write_bytes(path.read_bytes())
+        (base / uid / name).write_bytes(raw)
+        return uid, base / uid, data
+
+    async def upload(entry, path, exclude):
+        uid, folder, data = stage_upload(path.name, path.read_bytes())
         await options(entry, "upload", {"file": uid}, {"exclude": exclude})
-        assert not (base / uid).exists() and not data.files
+        assert not folder.exists() and not data.files
 
     async def bind(entry, key, role=None):
         data = {"name": "בדיקה", "approve": True}
@@ -249,6 +259,52 @@ async def run(hass):
             amx = await setup("amx")
             assert amx.runtime_data.status == "offline"
             assert hass.states.get("sensor.amx_dynet_amx_gaps").state == "unknown"
+            stale_connect = await open_option(amx, "connect")
+            source_id, folder, staged = stage_upload(
+                "controls.axs",
+                b"DEFINE_DEVICE\ndvPanel = 11001:3:0\n"
+                b"DEFINE_CONSTANT\nLAMP_ON = 71\nDEFINE_EVENT\n"
+                b"BUTTON_EVENT[dvPanel,LAMP_ON] {}\n"
+                b"BUTTON_EVENT[dvPanel,keys[current]] {}\n",
+            )
+            source = await submit(await open_option(amx, "upload"), {"file": source_id})
+            assert source["step_id"] == "source_panel"
+            assert source["description_placeholders"] == {"count": "1", "skipped": "1"}
+            assert not folder.exists() and not staged.files
+            preview = await submit(source, {"source_panel": "11001"})
+            assert preview["step_id"] == "preview"
+            assert preview["description_placeholders"] == {
+                "new": "1",
+                "duplicates": "0",
+                "skipped": "1",
+                "pending": "1",
+            }
+            assert not amx.runtime_data.points
+            assert (await submit(preview, {}))["type"] == "create_entry"
+            await hass.async_block_till_done()
+            assert amx.runtime_data.points == {
+                "channel 3 71": {
+                    "type": "indicator",
+                    "name": "LAMP_ON",
+                    "proposal": {"type": "button"},
+                }
+            }
+            assert not hass.states.get("button.amx_dynet_amx_channel_3_71")
+            assert amx.options["panel"] == amx.runtime_data.panel_id == 0
+            assert (await submit(stale_connect, {"host": "192.168.1.8"}))[
+                "reason"
+            ] == "changed"
+            assert "host" not in amx.data and queue.empty()
+            stale_files = await open_option(amx, "files")
+            await options(amx, "remove", {"signal": "channel 3 71"})
+            stale_export = await manager.options.async_configure(
+                stale_files["flow_id"], {"next_step_id": "export"}
+            )
+            assert (
+                stale_export["reason"] == "changed"
+                and amx.runtime_data.download is None
+            )
+            print("AXS source selection, read-only preview and stale forms OK")
             sample = Path(hass.config.config_dir) / "sample.xml"
             sample.write_text(
                 '<page type="page"><name>Hall</name><button type="general"><na>Lamp</na><ch>7</ch></button></page>'
@@ -471,7 +527,9 @@ async def run(hass):
             uid = next(iter(amx.runtime_data.devices))
             switch = f"switch.amx_dynet_amx_{uid}"
             await wait_state(switch, "on")
-            assert "מטבח" in template.async_render(parse_result=False)
+            controls = template.async_render(parse_result=False)
+            assert "מטבח" in controls and "switch.turn_on" in controls
+            assert "switch.turn_off" in controls and switch in controls
             assert hass.states.get(switch).attributes["amx_room"] == "מטבח"
             assert amx.runtime_data.points["channel 1 62"]["room"] == "מטבח"
             await quiet(r)
@@ -490,6 +548,7 @@ async def run(hass):
             )
             copy = next(k for k in amx.runtime_data.devices if k != uid)
             assert not amx.runtime_data.devices[copy]["enabled"]
+            assert copy not in template.async_render(parse_result=False)
             await options(amx, "delete_device", {"device": copy})
             assert len(amx.runtime_data.devices) == 1
             from custom_components.amx_dynet.backup import dump_backup
@@ -558,9 +617,46 @@ async def run(hass):
             await options(dy, "observe", {})
             await wait_state("sensor.amx_dynet_dynet_light_3_2", "255")
             await bind(dy, "light 3 2", "dimmer")
+            await bind(dy, "light 3 4", "value")
+            await quiet(r)
+            # Reconnect to a silent bus with both approved and read-only mappings.
+            assert await manager.async_reload(dy.entry_id)
+            assert await r.read() == b""
+            w.close()
+            r, w = await queue.get()
+            await wait_state("sensor.amx_dynet_dynet_status", "listening")
+            expected_query = Ref.request_channel_level_packet(3, 2).msg
+            read_levels = await open_option(dy, "read_levels")
+            await quiet(r)
+            first_read = asyncio.create_task(submit(read_levels, {}))
+            assert await r.readexactly(8) == expected_query
+            result = await first_read
+            assert result["reason"] == "read_complete"
+            assert result["description_placeholders"]["count"] == "0"
+            assert dy.runtime_data.status == "listening" and not dy.runtime_data.values
+            await quiet(r)
+            second_read = asyncio.create_task(
+                submit(await open_option(dy, "read_levels"), {})
+            )
+            assert await r.readexactly(8) == expected_query
+            w.write(Ref.report_channel_level_packet(3, 4, 1, 1).msg)
+            await wait_state("light.amx_dynet_dynet_light_3_2", "unknown")
+            assert not second_read.done()
+            try:
+                await invoke("light.amx_dynet_dynet_light_3_2", "toggle")
+            except HomeAssistantError:
+                pass
+            else:
+                raise AssertionError("unknown dimmer toggled without feedback")
             await quiet(r)
             w.write(b"noise" + feedback)
+            result = await second_read
+            assert result["reason"] == "read_complete"
+            assert result["description_placeholders"]["count"] == "1"
             await wait_state("light.amx_dynet_dynet_light_3_2", "on")
+            print(
+                "Manual DyNet reads on silent bus, matching feedback and unknown toggle guard OK"
+            )
             await invoke("light.amx_dynet_dynet_light_3_2", "turn_off")
             assert (
                 await r.readexactly(8) == Ref.set_channel_level_packet(3, 2, 0, 0.5).msg

@@ -5,9 +5,11 @@ from ipaddress import IPv4Address, IPv4Network
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from . import batch
+from . import batch, review
+from .hub import DYNET_REFRESH_LIMIT
 from .backup import MAX_DEVICES
 from .devices import authorized, validate_device
 from .management import Management, activated, valid_label
@@ -145,8 +147,12 @@ class Options(Management, config_entries.OptionsFlow):
     def mode(self):
         return self.config_entry.data["mode"]
 
-    def save(self, **changes):
-        if self.initial != (self.config_entry.data, self.config_entry.options):
+    @property
+    def stale(self):
+        return self.initial != (self.config_entry.data, self.config_entry.options)
+
+    def save(self, *, reset_review=False, **changes):
+        if self.stale:
             return self.async_abort(reason="changed")
         if len(changes.get("points", {})) > batch.MAX_POINTS:
             return self.async_abort(reason="limit")
@@ -161,6 +167,16 @@ class Options(Management, config_entries.OptionsFlow):
                 return self.async_abort(reason="in_use")
             if device["enabled"] and not authorized(device, points):
                 devices[uid] = {**device, "enabled": False}
+        if self.config_entry.options.get("review"):
+            changes["review"] = review.revised(
+                self.config_entry.options,
+                points,
+                devices,
+                reset=reset_review
+                or (
+                    "panel" in changes and bool(self.config_entry.options.get("panel"))
+                ),
+            )
         return self.async_create_entry(
             data={**self.config_entry.options, **changes, "devices": devices}
         )
@@ -190,6 +206,10 @@ class Options(Management, config_entries.OptionsFlow):
             items.append("observe")
         if self.can_map and any("proposal" in v for v in self.points.values()):
             items.append("enable")
+        if self.mode == DYNET and any(
+            p["type"] == "dimmer" for p in self.points.values()
+        ):
+            items.append("read_levels")
         items.append("files")
         if self.points:
             items.append("tools")
@@ -197,9 +217,29 @@ class Options(Management, config_entries.OptionsFlow):
             items.append("panel" if "host" in self.config_entry.data else "connect")
         return self.async_show_menu(step_id="init", menu_options=items)
 
+    async def async_step_read_levels(self, user_input=None):
+        if user_input is not None:
+            hub = getattr(self.config_entry, "runtime_data", None)
+            if not hub or self.stale:
+                return self.async_abort(reason="changed")
+            try:
+                count = await hub.refresh_dynet()
+            except HomeAssistantError:
+                return self.async_abort(reason="read_unavailable")
+            return self.async_abort(
+                reason="read_complete", description_placeholders={"count": str(count)}
+            )
+        return self.async_show_form(
+            step_id="read_levels",
+            data_schema=vol.Schema({}),
+            description_placeholders={"limit": str(DYNET_REFRESH_LIMIT)},
+        )
+
     async def async_step_connect(self, user_input=None):
         errors = {}
         if user_input is not None:
+            if self.stale:
+                return self.async_abort(reason="changed")
             try:
                 host, port = endpoint(user_input["host"], AMX)
             except ValueError:
@@ -228,14 +268,17 @@ class Options(Management, config_entries.OptionsFlow):
         errors = {}
         if user_input is not None:
             try:
-                incoming, skipped = await self.hass.async_add_executor_job(
+                result = await self.hass.async_add_executor_job(
                     batch.load_file, self.hass, user_input["file"], self.mode
                 )
             except (ValueError, OSError, KeyError, LookupError):
                 errors["file"] = "invalid_profile"
             else:
-                return await self._preview(incoming, skipped)
-        accept = ".csv,.xml,.xma,.zip" if self.mode == AMX else ".csv"
+                if isinstance(result, batch.Source):
+                    self.inventory = result
+                    return await self.async_step_source_panel()
+                return await self._preview(*result)
+        accept = ".csv,.xml,.xma,.zip,.axs,.axi" if self.mode == AMX else ".csv"
         return self.async_show_form(
             step_id="upload",
             data_schema=vol.Schema(
@@ -247,6 +290,34 @@ class Options(Management, config_entries.OptionsFlow):
             ),
             description_placeholders={"formats": accept},
             errors=errors,
+        )
+
+    async def async_step_source_panel(self, user_input=None):
+        panels = self.inventory.panels
+        if user_input is not None:
+            return await self._preview(
+                panels[int(user_input["source_panel"])], self.inventory.skipped
+            )
+        choices = [
+            {"value": str(number), "label": f"{number} · {len(items)}"}
+            for number, items in sorted(panels.items())
+        ]
+        return self.async_show_form(
+            step_id="source_panel",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "source_panel",
+                        default=choices[0]["value"]
+                        if len(choices) == 1
+                        else vol.UNDEFINED,
+                    ): choose(choices)
+                }
+            ),
+            description_placeholders={
+                "count": str(len(choices)),
+                "skipped": str(self.inventory.skipped),
+            },
         )
 
     async def async_step_observe(self, user_input=None):
@@ -318,7 +389,6 @@ class Options(Management, config_entries.OptionsFlow):
                 errors["panel"] = "invalid_panel"
             else:
                 if number != self.config_entry.options.get("panel", 0):
-                    self.seen.clear()
                     return self.save(
                         panel=number,
                         devices={}

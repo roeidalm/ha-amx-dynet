@@ -3,6 +3,7 @@
 import asyncio
 from collections import OrderedDict
 from contextlib import suppress
+import socket
 from time import monotonic
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -11,15 +12,35 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import demo, dynet, icsp
+from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN
 from .devices import FEEDBACK, authorized
 from .learning import Learner
-from .const import AMX, DEMO, DOMAIN, LISTEN
+
+DYNET_REFRESH_LIMIT = 16
+DYNET_REPORT_TIMEOUT = 2
+
+
+def _keepalive(writer):
+    """Detect a broken TCP connection without sending DyNet application data."""
+    if (sock := writer.get_extra_info("socket")) is None:
+        return
+    with suppress(OSError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (
+        ("TCP_KEEPIDLE", 60),
+        ("TCP_KEEPINTVL", 15),
+        ("TCP_KEEPCNT", 4),
+    ):
+        if (option := getattr(socket, name, None)) is not None:
+            with suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
 
 
 class Hub:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
+        self.connection_data = dict(entry.data)
         self.mode = entry.data["mode"]
         self.offline = self.mode == AMX and "host" not in entry.data
         self.panel_id = entry.options.get("panel", 0)
@@ -43,6 +64,10 @@ class Hub:
         self.values = {}
         self.builders = {}
         self.generation = 0
+        self._suspended = False
+        self._stopped = False
+        self._refresh_pending = None
+        self._refresh_start = 0
         self.confirmed = set()
         self.last = None
         self.writer = self.task = self.panel = None
@@ -67,6 +92,7 @@ class Hub:
         item = self.devices.get(uid)
         return bool(
             self.status == "ready"
+            and not self._suspended
             and item
             and item["enabled"]
             and authorized(item, self.points)
@@ -120,6 +146,10 @@ class Hub:
                 self._dy_event(observation)
 
     def _dy_event(self, event):
+        if event.report and self._refresh_pending:
+            reply = self._refresh_pending.get(event.point)
+            if reply is not None and not reply.done():
+                reply.set_result(None)
         if event.point.kind == "preset" and not event.report:
             self._invalidate(event.point.area)
         self._record(event.point.key, event.level, event.report)
@@ -154,11 +184,40 @@ class Hub:
             async_dispatcher_send(self.hass, f"{self.signal}_monitor")
             async_dispatcher_send(self.hass, f"{self.signal}_{key}")
 
-    async def stop(self, event=None):
-        self.download = None
+    def invalidate_pending(self):
+        """Invalidate queued sends and outstanding reads before changing mappings."""
         self.generation += 1
         for task in list(self.readbacks.values()):
             task.cancel()
+        if self._refresh_pending:
+            for reply in self._refresh_pending.values():
+                reply.cancel()
+
+    def suspend(self):
+        """Close the action gate before the first await of an unload or reload."""
+        if not self._suspended:
+            self._suspended = True
+            self.download = None
+            self.invalidate_pending()
+
+    def _current_mapping(self):
+        options = self.entry.options
+        return self.mode == DEMO or (
+            self.connection_data == self.entry.data
+            and self.panel_id == options.get("panel", 0)
+            and self.points == options.get("points", {})
+            and self.devices == options.get("devices", {})
+        )
+
+    def resume(self):
+        """A failed unload can resume only the still-current configuration."""
+        if self._suspended and not self._stopped and self._current_mapping():
+            self._suspended = False
+            self.notify()
+
+    async def stop(self, event=None):
+        self._stopped = True
+        self.suspend()
         if self.task:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
@@ -218,7 +277,7 @@ class Hub:
             try:
                 async with asyncio.timeout(7):
                     reader, writer = await asyncio.open_connection(
-                        self.entry.data["host"], self.entry.data["port"]
+                        self.connection_data["host"], self.connection_data["port"]
                     )
                 self.capabilities_sent = False
                 self.writer = writer
@@ -227,6 +286,7 @@ class Hub:
                 if self.mode == AMX:
                     await self._amx(reader, writer)
                     return
+                _keepalive(writer)
                 stream = dynet.Stream()
                 while chunk := await reader.read(1024):
                     for event in stream.feed(chunk):
@@ -249,6 +309,7 @@ class Hub:
                     return
                 self.status = "disconnected"
             finally:
+                self.invalidate_pending()
                 if self.writer:
                     self.writer.close()
                 self.writer = self.panel = None
@@ -260,21 +321,84 @@ class Hub:
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)
 
-    async def _send(self, writer, build):
+    async def refresh_dynet(self):
+        """Manually request one batch of approved dimmers, counting fresh reports."""
+        writer = self.writer
+        if (
+            self.mode != DYNET
+            or self._suspended
+            or not self._current_mapping()
+            or self.status not in ("ready", "listening")
+            or writer is None
+            or writer.is_closing()
+            or self._refresh_pending is not None
+        ):
+            raise HomeAssistantError("DyNet refresh is unavailable or already running")
+        keys = [
+            key
+            for key, item in self.points.items()
+            if key.startswith("light ") and item["type"] == "dimmer"
+        ]
+        if not keys:
+            raise HomeAssistantError("No approved DyNet dimmers")
+        start = self._refresh_start % len(keys)
+        batch = keys[start : start + DYNET_REFRESH_LIMIT]
+        epoch = self.generation
+        pending = self._refresh_pending = {}
+        try:
+            async with asyncio.timeout(8):
+                for key in batch:
+                    if epoch != self.generation:
+                        raise HomeAssistantError("DyNet connection or mapping changed")
+                    _, area, number = key.split()
+                    point = dynet.Point("light", int(area), int(number))
+                    await self._send(writer, query=point)
+            done, _ = await asyncio.wait(pending.values(), timeout=DYNET_REPORT_TIMEOUT)
+            if (
+                epoch != self.generation
+                or writer is not self.writer
+                or writer.is_closing()
+                or not self._current_mapping()
+            ):
+                raise HomeAssistantError("DyNet connection or mapping changed")
+            self._refresh_start = (start + len(batch)) % len(keys)
+            return len(done)
+        except TimeoutError as exc:
+            raise HomeAssistantError("Timed out sending DyNet queries") from exc
+        finally:
+            for reply in pending.values():
+                reply.cancel()
+            self._refresh_pending = None
+
+    async def _send(self, writer, build=None, *, query=None):
         epoch = self.generation
         async with self.send_lock:
             if self.next_write > monotonic():
                 await asyncio.sleep(self.next_write - monotonic())
             if (
                 epoch != self.generation
-                or self.status != "ready"
+                or self._suspended
+                or not self._current_mapping()
+                or (
+                    self.status != "ready"
+                    and not (
+                        query is not None
+                        and self.mode == DYNET
+                        and self.status == "listening"
+                    )
+                )
                 or writer is None
                 or self.writer is not writer
                 or writer.is_closing()
             ):
                 raise HomeAssistantError("Connection not ready")
             try:
-                writer.write(build())
+                if query is not None:
+                    # Register under the send lock so earlier traffic cannot count.
+                    self._refresh_pending[query] = self.hass.loop.create_future()
+                    writer.write(dynet.query(query))
+                else:
+                    writer.write(build())
                 self.next_write = monotonic() + 0.22
                 async with asyncio.timeout(4):
                     await writer.drain()
@@ -306,6 +430,8 @@ class Hub:
         )
         if (
             self.mode == LISTEN
+            or self._suspended
+            or not self._current_mapping()
             or not item
             or item["type"] != expected
             or self.status != "ready"
@@ -331,8 +457,9 @@ class Hub:
             return
         kind, p, n = key.split()
         point = dynet.Point(kind, int(p), int(n))
+        epoch = self.generation
         await self._send(writer, lambda: dynet.command(point, level))
-        if self.writer is not writer:
+        if self.writer is not writer or epoch != self.generation:
             return
         if level is None:
             self._invalidate(point.area)

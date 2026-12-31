@@ -1,6 +1,7 @@
 """Dimmers with explicitly validated 0..255 scale."""
 
 from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.exceptions import ServiceValidationError
 
 from .entity import Local, mapped
 
@@ -27,6 +28,13 @@ class Dimmer(Local, LightEntity):
     @property
     def is_on(self):
         return None if self.brightness is None else self.brightness > 0
+
+    async def async_toggle(self, **kwargs):
+        if self.is_on is None or self.assumed_state:
+            raise ServiceValidationError(
+                "Wait for confirmed brightness or choose turn on or turn off"
+            )
+        await super().async_toggle(**kwargs)
 
     async def async_turn_on(self, **kwargs):
         await self.hub.control(self.key, kwargs.get(ATTR_BRIGHTNESS, 255))

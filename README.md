@@ -6,15 +6,17 @@ Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.3.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.4.0.zip` into your HA configuration folder.
 
-For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv) or TPanel XML pages. Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
+For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv), TPanel XML pages or a sanitized NetLinx source file (.axs or .axi). Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
+
+**Check for gaps.** After setup, admins can open **AMX & DyNet** in the HA sidebar. Paste the names from the iPad one per line, review suggested links and check off each action after testing it. Export a CSV of all three lists. The list is entered manually. The integration has no access to the tablet. A matching name or a feedback packet cannot establish successful operation.
 
 **Try it without hardware.** Use the offline demo to operate virtual devices. To test the actual setup flow, create an empty AMX plan, import [rooms.csv](examples/rooms.csv) and choose **Home devices → Match devices by name**. The 20 synthetic addresses form five disabled devices. Delete this test plan before connecting to a real installation. Export and restore are under **Import, backup and restore**. Restoring replaces the mappings in the selected entry and requires fresh approval.
 
 ## התקנה ובדיקה בעברית
 
-רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.3.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
+רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.4.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -36,10 +38,19 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 - **להפעלת מכשירים מדומים** בחרו הדגמה בלי חומרה. במכשיר ההדגמה תמצאו מתג, מאוורר, תריס, מזגן ונגן מדיה. אפשר להשתמש גם ב[דשבורד ההדגמה](examples/demo.yaml).
 - **לניסוי בתהליך הניהול** בחרו AMX עם שני שדות ריקים. פתחו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ ובחרו את [קובץ הסלון לדוגמה](examples/rooms.csv). הוסיפו את 20 המיפויים. בחרו מכשירי הבית ← זיהוי מכשירים לפי שמות וסמנו את המכשירים שתרצו להכין. יופיעו חמש הצעות במצב טיוטה. **מחקו את רשומת הניסוי אחרי התרגול. אין לחבר אותה לבקר אמיתי.**
 
+## מסך בדיקת הבית
+
+אחרי הוספת חיבור פתחו את **AMX & DyNet** בסרגל הצד של HA עם חשבון מנהל. אפשר להתנסות במסך גם בהדגמה. כפתור השפה מחליף בין עברית לאנגלית. אם יש כמה חיבורים, בחרו למעלה את החיבור שבודקים.
+
+1. **רשימת האייפד** לחצו על ＋ והדביקו שמות מהמסכים ומהחלונות באייפד, שם אחד בכל שורה. אפשר לכלול חדר בשם, למשל ״סלון · תריס״. אין קריאה אוטומטית מהאייפד. הקישור לפי שם דורש התאמה יחידה. אפשר לאשר יחד את ההצעות שמופיעות לאחר סינון, או לקשר בנפרד. הקישור משמש להשוואה בלבד.
+2. **ללא מיפוי** מציג משובים אחרונים שהגיעו לחיבור. בחיבור ישיר לחצו על ＋ ליד משוב כדי ליצור חיישן לקריאה בלבד. במצב האזנה דרך האינטגרציה המובנית הרשימה מיועדת לצפייה בלבד.
+3. **מיפויים** לחצו על שם כדי לפתוח את פרטי הישות ב־HA. אחרי בדיקה בבית סמנו ✓ לתקין או דגל לתקלה. לחיצה נוספת מוחקת את הסימון. סימון תקין דורש פעולה זמינה או חיווי שאומת בחיבור הנוכחי. מספר התקינים מתייחס למיפויים ולמכשירים ברשימה. מכשיר יכול לכלול כמה פעולות שכל אחת מהן נבדקת בנפרד.
+4. **הורדת דוח** שומרת CSV של כל הרשימות בחיבור הנבחר, כולל שורות שאינן מוצגות בגלל סינון. הדוח מכיל שמות חדרים ופרטי מיפוי. שמרו אותו בפרטיות. סימוני בדיקה וקישורים נשמרים ב־HA ואינם חלק מגיבוי המיפויים הנייד. שינוי מיפוי מבטל את תוצאות הבדיקה והקישורים שתלויים בו.
+
 ## הכנה מראש ובדיקת חוסרים
 
 1. **בלי גישה לרשת הבית** בחרו בקר AMX והשאירו את שני השדות ריקים. תיווצר רשומה להכנה בלבד בלי לפתוח חיבור. אפשר להכין תוכנית אחת כזאת בכל פעם.
-2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
+2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. אם יש לבעלים קובץ מקור NetLinx נקי מפרטי גישה, אפשר להעלות גם AXS או AXI בקידוד UTF-8. בחרו פאנל לסינון האירועים בקובץ. בחירה זו אינה מקצה מספר פאנל ל־HA. הוראות דינמיות, מערכים ותלויות בקבצים אחרים עלולים להישאר מחוץ למיפוי. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
 3. **בתצוגה המקדימה** פתחו את הרשימה כדי לבדוק את השמות. סמנו רק מה להשמיט. שמירה מוסיפה חיישנים בלבד ומשאירה כתובות קיימות ללא שינוי. גם דוח שהתקבל בהצלחה עשוי להכיל חלקים שהקורא לא מכיר.
 4. **בבית** בחרו חיבור התוכנית לבקר והזינו כתובת. לאחר הבדיקה הראשונית הוסיפו רק מספר פאנל ייעודי שהוקצה בתוכנית ורק אם החיבור תואם. בהקצאה הראשונה נשמרת ההכנה. שינוי או הסרה של מספר שכבר הוגדר מוחקים את המיפויים.
 5. **בלי קובץ** הפעילו מהאייפד או מהקיר פעולה מוכרת. אם התקבל משוב, בחרו הוספת כל המשובים שזוהו. ייווצרו חיישנים לפי כתובת. אם תשיגו קובץ בהמשך, הסירו קודם כתובות חלקיות שרוצים להחליף. הייבוא אינו דורס עריכות.
@@ -69,6 +80,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 - **AMX** עובד בגרסה זו רק מול ICSP רגיל ללא הזדהות וללא הצפנה ברשת מקומית מהימנה. כשיש מספר פאנל נפרד שמוגדר בתוכנית עבור HA, הוסיפו אותו דרך הגדרה ← מספר הפאנל. אל תנחשו מספר ואל תשתמשו במספר של האייפד. אם נדרש אימות או חיבור מוצפן, יש לקבל גישה מוסדרת ולקוח מתאים. אין לשנות את רמת האבטחה. רישום פאנל יכול להפעיל לוגיקה שהמתקין הגדיר בעליית פאנל, גם לפני מיפוי. אין שינוי בקוד הבקר.
 - **Dynalite** מתאים רק לשער DyNet 1 גולמי ב־TCP שפנוי לחיבור נוסף. ברירת המחדל היא 12345. חפשו שער נפרד, אין להסיק מהדגם NI‑3100 שהבקר מספק שער כזה. אם האינטגרציה המובנית כבר פעילה בחרו במצב האזנה לאירועי Philips Dynalite והזינו את ערך `host` של אירוע `dynalite_packet`. במצב זה השליטה נשארת באינטגרציה המובנית.
+- **רענון מצב דימרים** זמין דרך הגדרה בחיבור DyNet ישיר עם דימרים מאושרים. לחיצה שולחת שאילתות קריאה לעד 16 דימרים. לחיצה נוספת ממשיכה ברשימה. הספירה מתייחסת למשובים חדשים מהכתובות שנשאלו. אין להסיק שאור כבוי מהיעדר משוב.
 - אפשר להוסיף את שני החיבורים בנפרד. הימנעו ממיפוי אותה פעולה בשני המסלולים. אין חיבור אוטומטי חלופי במקרה של תקלה. החבילה עומדת בפני עצמה ואין צורך להתקין במקביל את DyNet Local הקודם. אין ייבוא אוטומטי של מיפויים ממנו.
 
 ## הוספת פעולה אחת
@@ -91,6 +103,6 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 קובצי הדוגמה זמינים בקישורים הבאים במאגר. HACS מוריד את הרכיב בלבד.
 
 - **להדגמה** הוסיפו את מצב ההדגמה והדביקו את [קובץ הדוגמה](examples/demo.yaml) בעורך התצורה הגולמית של לוח חדש וריק.
-- **לבית** לאחר המיפוי, כשהחיבור פעיל, הדביקו את [התבנית](examples/dashboard-template.jinja) בכלי מפתחים ← תבנית. העתיקו את הפלט לעורך התצורה הגולמית של לוח חדש וריק. התבנית מקבצת לפי חדרים, מפרידה בקרה מתקדמת ומבקשת אישור בלחיצה על כפתור. חדרים של ישויות שאינן זמינות עשויים להופיע תחת ״כללי״. היא לא משנה לוחות קיימים. יש להריץ שוב לאחר שינוי המיפוי.
+- **לבית** לאחר המיפוי, כשהחיבור פעיל, הדביקו את [התבנית](examples/dashboard-template.jinja) בכלי מפתחים ← תבנית. העתיקו את הפלט לעורך התצורה הגולמית של לוח חדש וריק. התבנית מקבצת לפי חדרים, מפרידה בקרה מתקדמת ומבקשת אישור בלחיצה על כפתור. ישויות שאינן זמינות בזמן ההפקה לא נכללות. למתגים, למאווררים ולנגני מדיה מוצגים כפתורים נפרדים להפעלה ולכיבוי גם כשהמצב אינו ידוע. היא לא משנה לוחות קיימים. יש להריץ שוב לאחר שינוי המיפוי.
 
 [פרטי המימוש, בדיקות ומגבלות](TECHNICAL.md) · [רישיון GPL](LICENSE) · [ייחוס ל־TPanel](custom_components/amx_dynet/NOTICE)

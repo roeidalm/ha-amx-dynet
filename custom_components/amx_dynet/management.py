@@ -50,12 +50,17 @@ class Management:
     async def async_step_export(self, user_input=None):
         if user_input is not None:
             return self.async_abort(reason="export_done")
+        if self.stale:
+            return self.async_abort(reason="changed")
         try:
             data = await self.hass.async_add_executor_job(
                 backup.dump_backup, self.mode, self.points, self.devices
             )
         except ValueError:
             return self.async_abort(reason="check_labels")
+        # The mappings may have changed while the executor built the file.
+        if self.stale:
+            return self.async_abort(reason="changed")
         url = transfer.prepare_download(self.hass, self.config_entry, data)
         if url:
             return self.async_show_form(
@@ -122,7 +127,9 @@ class Management:
                 ):
                     uid = token_hex(6)
                 restored[uid] = item
-            return self.save(points=self.restore_points, devices=restored)
+            return self.save(
+                points=self.restore_points, devices=restored, reset_review=True
+            )
         return self.async_show_form(
             step_id="replace",
             data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),

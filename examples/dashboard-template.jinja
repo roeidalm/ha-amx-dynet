@@ -1,7 +1,7 @@
 {# Paste into Home Assistant Developer Tools > Template. Regenerate after changing mappings. #}
 {% set ns = namespace(rows=[], sections=[]) -%}
 {% set details = dict(action='more-info') -%}
-{% for id in integration_entities('amx_dynet') | sort if states[id] is not none -%}
+{% for id in integration_entities('amx_dynet') | sort if states[id] is not none and not is_state(id, 'unavailable') -%}
   {% if config_entry_id(id) and state_attr(id, 'mode') != 'demo' -%}
     {% set domain = id.split('.')[0] -%}
     {% set room = (state_attr(id, 'amx_room') or '') | trim or area_name(id) or 'כללי' -%}
@@ -17,27 +17,23 @@
     {% set tile = dict(type='tile', entity=id) -%}
     {% set flags = state_attr(id, 'supported_features') | int(0) -%}
     {% set features = [] -%}
+    {% set power = domain in ('switch', 'fan', 'media_player') -%}
+    {% if power or domain in ('light', 'cover', 'climate') -%}
+      {% set tile = dict(tile, tap_action=details, icon_tap_action=details) -%}
+    {% endif -%}
     {% if domain == 'button' -%}
       {% set press = dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=true) -%}
       {% set tile = dict(tile, tap_action=press, icon_tap_action=press) -%}
     {% elif domain == 'light' -%}
       {% set features = [dict(type='light-brightness')] -%}
-    {% elif domain == 'switch' -%}
-      {% set features = [dict(type='toggle')] -%}
-    {% elif domain == 'fan' -%}
-      {# Only on/off is mapped for a fan. The tile icon toggles it. #}
-      {% set tile = dict(tile, icon_tap_action=dict(action='toggle')) -%}
     {% elif domain == 'cover' -%}
-      {% set tile = dict(tile, icon_tap_action=details) -%}
       {% set features = [dict(type='cover-open-close')] -%}
     {% elif domain == 'climate' -%}
-      {% set tile = dict(tile, icon_tap_action=details) -%}
       {% set features = [dict(type='climate-hvac-modes')] -%}
       {% if flags | bitwise_and(1) -%}
         {% set features = features + [dict(type='target-temperature')] -%}
       {% endif -%}
     {% elif domain == 'media_player' -%}
-      {% set tile = dict(tile, icon_tap_action=dict(action='toggle')) -%}
       {# Only render mapped PLAY + PAUSE and VOLUME_STEP. No mute, seek or volume slider. #}
       {% set controls = [] -%}
       {% if flags | bitwise_and(16385) == 16385 -%}
@@ -51,7 +47,17 @@
       {% endif -%}
     {% endif -%}
     {% if features -%}
-      {% set tile = dict(tile, features=features, grid_options=dict(columns='full')) -%}
+      {% set tile = dict(tile, features=features) -%}
+    {% endif -%}
+    {% if power -%}
+      {# Feedback can be missing even after setup. Always send the exact command chosen. #}
+      {% set action = dict(action='perform-action', target=dict(entity_id=id), confirmation=true) -%}
+      {% set on = dict(type='button', name='הפעלה', show_icon=false, tap_action=dict(action, perform_action=domain ~ '.turn_on')) -%}
+      {% set off = dict(type='button', name='כיבוי', show_icon=false, tap_action=dict(action, perform_action=domain ~ '.turn_off')) -%}
+      {% set tile = dict(type='vertical-stack', cards=[tile, dict(type='horizontal-stack', cards=[on, off])]) -%}
+    {% endif -%}
+    {% if features or power -%}
+      {% set tile = dict(tile, grid_options=dict(columns='full')) -%}
     {% endif -%}
     {% set ns.rows = ns.rows + [dict(group=group, room=room, tile=tile)] -%}
   {% endif -%}

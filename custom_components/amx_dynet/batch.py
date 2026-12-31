@@ -1,10 +1,19 @@
 """Offline preparation, inventory and local imports for the HA options flow."""
 
+from dataclasses import dataclass
+
 from homeassistant.components.file_upload import process_uploaded_file
 
 from .const import AMX, READ_AS, WRITES, readonly
+from .netlinx import panel_inventory
 from .pages import parse_pages
 from .profile import MAX_BYTES, MAX_POINTS, parse_csv
+
+
+@dataclass
+class Source:
+    panels: dict
+    skipped: int
 
 
 def load_file(hass, upload, mode):
@@ -15,6 +24,8 @@ def load_file(hass, upload, mode):
         if len(data) > MAX_BYTES:
             raise ValueError
         ext = path.suffix.lower()
+        if mode == AMX and ext in (".axs", ".axi"):
+            return Source(*panel_inventory(data))
         if ext == ".csv":
             return parse_csv(data, mode)
         if mode == AMX and ext in (".xml", ".xma", ".zip"):

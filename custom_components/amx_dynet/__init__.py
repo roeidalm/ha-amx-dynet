@@ -5,6 +5,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import AMX, DOMAIN, DYNET, PLATFORMS, roles
 from .hub import Hub
+from .panel import async_attach, detach
 from .transfer import register
 
 PLATFORM_NAMES = [
@@ -40,18 +41,24 @@ def _clean(hass, entry, hub):
 
 async def _updated(hass, entry):
     hub = entry.runtime_data
-    if hub.panel_id != entry.options.get("panel", 0) or hub.offline != (
-        hub.mode == AMX and "host" not in entry.data
+    if (
+        hub.panel_id != entry.options.get("panel", 0)
+        or entry.data != hub.connection_data
     ):
-        await hass.config_entries.async_reload(entry.entry_id)
+        hub.suspend()
+        hub.seen.clear()
+        if not await hass.config_entries.async_reload(entry.entry_id):
+            hub.resume()
+        return
+    if hub.points == entry.options.get(
+        "points", {}
+    ) and hub.devices == entry.options.get("devices", {}):
         return
     before = hub.points
     hub.points = dict(entry.options.get("points", {}))
     old_devices = hub.devices
     hub.update_devices(entry.options.get("devices", {}))
-    hub.generation += 1
-    for task in list(hub.readbacks.values()):
-        task.cancel()
+    hub.invalidate_pending()
     _clean(hass, entry, hub)
     groups = {}
     for key, item in hub.points.items():
@@ -77,14 +84,19 @@ async def async_setup_entry(hass, entry):
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORM_NAMES)
     if hub.mode in (AMX, DYNET):
         entry.async_on_unload(entry.add_update_listener(_updated))
+    await async_attach(hass, entry)
     hub.start()
     return True
 
 
 async def async_unload_entry(hass, entry):
+    hub = entry.runtime_data
+    hub.suspend()
     if await hass.config_entries.async_unload_platforms(entry, PLATFORM_NAMES):
-        await entry.runtime_data.stop()
+        detach(hass, entry)
+        await hub.stop()
         return True
+    hub.resume()
     return False
 
 
