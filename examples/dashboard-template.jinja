@@ -1,0 +1,19 @@
+{# Paste into Home Assistant Developer Tools > Template to generate a native dashboard for active, non-demo entries. #}
+{% set ns = namespace(tiles=[], health=[]) -%}
+{% for id in integration_entities('amx_dynet') | sort if states[id] is not none -%}
+  {% set entry = config_entry_id(id) -%}
+  {% if entry and state_attr(id,'mode') != 'demo' -%}
+    {% set tile = dict(type='tile', entity=id) -%}
+    {% if id.startswith('light.') -%}
+      {% set tile = dict(tile, features=[dict(type='light-brightness')]) -%}
+    {% elif id.startswith('button.') -%}
+      {% set tile = dict(tile, tap_action=dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=dict(text='להפעיל את הפעולה?'))) -%}
+    {% endif -%}
+    {% if id.startswith('sensor.') and (state_attr(id,'observed') is not none or state_attr(id,'device_class') == 'enum') -%}
+      {% set ns.health = ns.health + [tile] -%}
+    {% else -%}
+      {% set ns.tiles = ns.tiles + [tile] -%}
+    {% endif -%}
+  {% endif -%}
+{% endfor -%}
+{{ dict(title='הבית החכם',views=[dict(title='הבית',path='home',type='sections',max_columns=2,sections=[dict(type='grid',cards=ns.tiles),dict(type='grid',cards=ns.health)])]) | to_json(pretty_print=True,ensure_ascii=False) }}

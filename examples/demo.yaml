@@ -1,0 +1,58 @@
+title: הבית החכם · הדגמה
+views:
+  - title: הבית
+    path: local-demo
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: תאורה
+            icon: mdi:lightbulb-group
+          - type: tile
+            entity: light.amx_dynet_demo_light_1_1
+            name: סלון
+            icon: mdi:floor-lamp
+            color: amber
+            features:
+              - type: light-brightness
+            grid_options:
+              columns: full
+          - type: tile
+            entity: button.amx_dynet_demo_channel_1_6
+            name: הדלקה או כיבוי
+            icon: mdi:gesture-tap
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.amx_dynet_demo_channel_1_6
+          - type: tile
+            entity: button.amx_dynet_demo_preset_1_4
+            name: כיבוי סלון
+            icon: mdi:weather-night
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.amx_dynet_demo_preset_1_4
+      - type: grid
+        cards:
+          - type: heading
+            heading: משוב מהמערכת
+            icon: mdi:home-thermometer-outline
+          - type: tile
+            entity: sensor.amx_dynet_demo_level_1_2
+            name: מטבח
+          - type: tile
+            entity: binary_sensor.amx_dynet_demo_channel_1_5
+            name: אור בסלון
+            icon: mdi:lightbulb-outline
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.amx_dynet_demo_status
+                name: חיבור בהדגמה
+              - entity: sensor.amx_dynet_demo_last
+                name: אות אחרון

@@ -1,0 +1,290 @@
+"""One connection per entry. Share observation, diagnostics and routing."""
+
+import asyncio
+from collections import OrderedDict
+from contextlib import suppress
+from time import monotonic
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from . import dynet, icsp
+from .const import AMX, DEMO, DOMAIN, LISTEN, SAMPLES
+
+
+class Hub:
+    def __init__(self, hass, entry):
+        self.hass = hass
+        self.entry = entry
+        self.mode = entry.data["mode"]
+        self.panel_id = entry.options.get("panel", 0)
+        self.points = (
+            SAMPLES if self.mode == DEMO else dict(entry.options.get("points", {}))
+        )
+        self.seen = hass.data.setdefault(DOMAIN, {}).setdefault(
+            entry.entry_id, OrderedDict()
+        )
+        self.signal = f"{DOMAIN}_{entry.entry_id}"
+        self.status = "connecting"
+        self.received = {}
+        self.capabilities_sent = False
+        self.values = {}
+        self.builders = {}
+        self.generation = 0
+        self.confirmed = set()
+        self.last = None
+        self.writer = self.task = self.panel = None
+        self.send_lock = asyncio.Lock()
+        self.next_write = 0
+        self.readbacks = {}
+        if self.mode == DEMO:
+            self.status = "ready"
+            self.values = {"light 1 1": 145, "channel 1 5": True, "level 1 2": 234}
+            self.confirmed.update(self.values)
+
+    @callback
+    def notify(self):
+        async_dispatcher_send(self.hass, self.signal)
+
+    @callback
+    def start(self):
+        if self.mode == LISTEN:
+            self.status = "listening"
+            self.entry.async_on_unload(
+                self.hass.bus.async_listen("dynalite_packet", self._event)
+            )
+        elif self.mode != DEMO:
+            self.task = self.entry.async_create_background_task(
+                self.hass, self._run(), "AMX & DyNet Local"
+            )
+            self.entry.async_on_unload(
+                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
+            )
+        self.notify()
+
+    @callback
+    def _event(self, event):
+        if event.data.get("host") != self.entry.data["host"]:
+            return
+        raw = event.data.get("packet")
+        if (
+            isinstance(raw, (list, tuple, bytes, bytearray))
+            and len(raw) == 8
+            and all(type(x) is int and 0 <= x <= 255 for x in raw)
+        ):
+            if observation := dynet.decode(bytes(raw)):
+                self._dy_event(observation)
+
+    def _dy_event(self, event):
+        if event.point.kind == "preset" and not event.report:
+            self._invalidate(event.point.area)
+        self._record(event.point.key, event.level, event.report)
+
+    def _invalidate(self, area):
+        for key in list(self.values):
+            if key.startswith(f"light {area} "):
+                self.values.pop(key, None)
+                self.confirmed.discard(key)
+
+    def _record(self, key, value, report=True):
+        self.last = key
+        self.seen[key] = self.seen.get(key, 0) + 1
+        self.seen.move_to_end(key)
+        if len(self.seen) > 128:
+            expired, _ = self.seen.popitem(last=False)
+            if expired not in self.points:
+                self.values.pop(expired, None)
+                self.confirmed.discard(expired)
+        self.values[key] = value
+        if report:
+            self.confirmed.add(key)
+        else:
+            self.confirmed.discard(key)
+        self.status = "ready"
+        self.notify()
+
+    async def stop(self, event=None):
+        self.generation += 1
+        for task in list(self.readbacks.values()):
+            task.cancel()
+        if self.task:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
+            self.task = None
+
+    def _count(self, frame):
+        key = f"0x{frame.opcode:04x}"
+        if key in self.received or len(self.received) < 32:
+            self.received[key] = self.received.get(key, 0) + 1
+
+    async def _amx(self, reader, writer):
+        async with asyncio.timeout(8):
+            first = await icsp.receive(reader)
+        self._count(first)
+        icsp.greeting(first)
+        if not self.panel_id:
+            # Address-only mode reads one greeting and sends zero application bytes.
+            self.status = "needs_panel"
+            return
+        panel = self.panel = icsp.Panel(
+            self.panel_id, writer.get_extra_info("sockname")[0]
+        )
+        self.status = "registering"
+        self.notify()
+        frame = first
+        deadline = monotonic() + 20
+        while True:
+            replies, observed = panel.handle(frame)
+            if replies:
+                writer.write(b"".join(replies))
+                async with asyncio.timeout(4):
+                    await writer.drain()
+            self.capabilities_sent = panel.advertised
+            if observed:
+                self._record(*observed)
+            elif panel.ready and self.status != "ready":
+                self.status = "ready"
+                self.notify()
+            elif panel.advertised and not panel.ready and self.status != "waiting":
+                self.status = "waiting"
+                self.notify()
+            async with asyncio.timeout(
+                120 if panel.ready else max(0, deadline - monotonic())
+            ):
+                frame = await icsp.receive(reader)
+                self._count(frame)
+
+    async def _run(self):
+        delay = 3
+        while True:
+            established = False
+            try:
+                async with asyncio.timeout(7):
+                    reader, writer = await asyncio.open_connection(
+                        self.entry.data["host"], self.entry.data["port"]
+                    )
+                self.capabilities_sent = False
+                self.writer = writer
+                self.status = "listening"
+                self.notify()
+                if self.mode == AMX:
+                    await self._amx(reader, writer)
+                    return
+                stream = dynet.Stream()
+                while chunk := await reader.read(1024):
+                    for event in stream.feed(chunk):
+                        self._dy_event(event)
+                raise ConnectionError
+            except icsp.Unsupported as error:
+                self.status = str(error)
+                return
+            except (OSError, asyncio.IncompleteReadError):
+                established = self.status == "ready"
+                # A configured panel may start before the controller. Back off on
+                # transport outages, but do not repeat IP-only or failed handshakes.
+                retry_transport = self.panel_id and self.writer is None
+                if self.mode == AMX and not established and not retry_transport:
+                    self.status = (
+                        "no_greeting" if self.writer is not None else "disconnected"
+                    )
+                    if self.panel:
+                        self.status = "unconfirmed"
+                    return
+                self.status = "disconnected"
+            finally:
+                if self.writer:
+                    self.writer.close()
+                self.writer = self.panel = None
+                self.values.clear()
+                self.confirmed.clear()
+                self.notify()
+            if established:
+                delay = 3
+            await asyncio.sleep(delay)
+            delay = min(60, delay * 2)
+
+    async def _send(self, writer, build):
+        epoch = self.generation
+        async with self.send_lock:
+            if self.next_write > monotonic():
+                await asyncio.sleep(self.next_write - monotonic())
+            if (
+                epoch != self.generation
+                or self.status != "ready"
+                or writer is None
+                or self.writer is not writer
+                or writer.is_closing()
+            ):
+                raise HomeAssistantError("Connection not ready")
+            try:
+                writer.write(build())
+                self.next_write = monotonic() + 0.22
+                async with asyncio.timeout(4):
+                    await writer.drain()
+            except OSError as exc:
+                writer.close()
+                raise HomeAssistantError("Send failed") from exc
+
+    def _refresh(self, writer, point):
+        if prior := self.readbacks.pop(point, None):
+            prior.cancel()
+
+        async def read():
+            try:
+                await asyncio.sleep(0.8)
+                with suppress(HomeAssistantError):
+                    await self._send(writer, lambda: dynet.query(point))
+            finally:
+                if self.readbacks.get(point) is asyncio.current_task():
+                    self.readbacks.pop(point, None)
+
+        self.readbacks[point] = self.entry.async_create_background_task(
+            self.hass, read(), "DyNet feedback"
+        )
+
+    async def control(self, key, level=None):
+        item = self.points.get(key)
+        expected = "button" if level is None else "dimmer"
+        if (
+            self.mode == LISTEN
+            or not item
+            or item["type"] != expected
+            or self.status != "ready"
+        ):
+            raise HomeAssistantError(
+                "This action is not mapped or the gateway is offline"
+            )
+        if level is not None and (type(level) is not int or not 0 <= level <= 255):
+            raise HomeAssistantError("Invalid level")
+        if self.mode == DEMO:
+            if key == "channel 1 6":
+                level = 0 if self.values["light 1 1"] else 200
+            elif key == "preset 1 4":
+                level = 0
+            self._record("light 1 1", level)
+            self._record("channel 1 5", bool(level))
+            self.last = key
+            self.notify()
+            return
+        writer = self.writer
+        if self.mode == AMX:
+            if self.panel is None:
+                raise HomeAssistantError("No panel")
+            await self._send(writer, lambda: self.panel.action(key, level))
+            # Do not infer the state of an AMX endpoint from an outbound press.
+            return
+        kind, p, n = key.split()
+        point = dynet.Point(kind, int(p), int(n))
+        await self._send(writer, lambda: dynet.command(point, level))
+        if self.writer is not writer:
+            return
+        if level is None:
+            self._invalidate(point.area)
+        else:
+            self.values[key] = level
+            self.confirmed.discard(key)
+            self._refresh(writer, point)
+        self.notify()

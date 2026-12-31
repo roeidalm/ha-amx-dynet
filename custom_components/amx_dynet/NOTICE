@@ -1,0 +1,9 @@
+AMX & DyNet Local, 2026. GPL-3.0-or-later.
+ICSP interoperability code in icsp.py is a new partial Python implementation
+based on the TPanel protocol implementation in src/tamxnet.cpp and src/tamxnet.h,
+Copyright (C) 2018-2026 Andreas Theofilu, licensed GPL-3.0-or-later.
+https://github.com/TheLord45/tpanel/tree/fe76ed14aa7d0c286432da1cc13835c1dbd96b37
+Changes: 2026-12-31, asyncio framing, explicit session checks, local-only
+observations and allowlisted control. No file handling, credentials, UI project
+or TPanel binary distributed. See LICENSE. Not affiliated with AMX, HARMAN,
+Philips, Signify, TPanel, or Home Assistant.

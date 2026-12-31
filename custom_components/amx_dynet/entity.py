@@ -1,0 +1,55 @@
+"""Shared HA entities and stable mapping IDs."""
+
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import DeviceInfo, Entity
+
+from .const import DEMO, DOMAIN, PLATFORMS
+
+
+def mapped(hub, platform, cls, add):
+    hub.builders[platform] = (cls, add)
+    return [
+        cls(hub, key, info["type"], info["name"])
+        for key, info in hub.points.items()
+        if PLATFORMS[info["type"]] == platform
+    ]
+
+
+class Local(Entity):
+    _attr_should_poll = False
+
+    def __init__(self, hub, key, role, name):
+        self.hub = hub
+        if hub.mode == DEMO:
+            self._attr_extra_state_attributes = {"mode": DEMO}
+        self.key = key
+        self.role = role
+        platform = PLATFORMS.get(role, "sensor")
+        self._attr_unique_id = f"{hub.entry.entry_id}_{key}" + (
+            f"_{role}" if role in PLATFORMS else ""
+        )
+        self.entity_id = f"{platform}.amx_dynet_{hub.mode}_{key.replace(' ', '_')}"
+        if role in PLATFORMS:
+            self._attr_name = name
+        else:
+            self._attr_has_entity_name = True
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, hub.entry.entry_id)}, name=hub.entry.title
+        )
+
+    @property
+    def name(self):
+        if self.role in PLATFORMS:
+            return self.hub.points.get(self.key, {}).get("name", self._attr_name)
+        return super().name
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, self.hub.signal, self.async_write_ha_state
+            )
+        )
+
+    @property
+    def available(self):
+        return self.hub.status == "ready"

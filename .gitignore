@@ -1,0 +1,13 @@
+__pycache__/
+.ruff_cache/
+.DS_Store
+.venv/
+*.pyc
+*.tp4
+*.tp5
+*.axs
+*.axi
+*.apw
+*.pcap*
+*.ipa
+.env*

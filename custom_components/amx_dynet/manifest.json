@@ -1,0 +1,12 @@
+{
+  "domain": "amx_dynet",
+  "name": "AMX & DyNet Local",
+  "codeowners": ["@roeidalm"],
+  "config_flow": true,
+  "documentation": "https://github.com/roeidalm/ha-amx-dynet",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/roeidalm/ha-amx-dynet/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

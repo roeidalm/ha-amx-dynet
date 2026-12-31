@@ -1,0 +1,138 @@
+{
+  "title": "AMX & DyNet Local",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Choose a connection",
+        "menu_options": {
+          "amx": "AMX NetLinx controller",
+          "dynet": "Separate Dynalite gateway",
+          "listen": "Listen to Philips Dynalite already set up in HA",
+          "demo": "Offline demo"
+        }
+      },
+      "amx": {
+        "title": "AMX NetLinx",
+        "description": "Start with the IP only. Enter a dedicated, programmed panel number only for an authorized plain ICSP session without authentication. Never reuse the iPad ID. Default port 1319.",
+        "data": {
+          "host": "IP address",
+          "panel": "Panel number reserved for HA"
+        }
+      },
+      "dynet": {
+        "title": "Lighting gateway",
+        "description": "Only for an available raw DyNet 1 TCP gateway. Default port 12345. Starts in listen mode.",
+        "data": {
+          "host": "IP address"
+        }
+      },
+      "listen": {
+        "title": "Philips Dynalite",
+        "description": "Use the exact host from a dynalite_packet event. No extra connection will be made.",
+        "data": {
+          "host": "Gateway host"
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Check the host. Direct connections use a private IPv4 address with an optional :port.",
+      "invalid_panel": "Use an assigned number from 10000 to 19999 or leave blank."
+    },
+    "abort": {
+      "already_configured": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Manage connection",
+        "menu_options": {
+          "select": "Identify and add a signal",
+          "panel": "Panel number",
+          "remove": "Remove mapping",
+          "lock": "Remove all controls"
+        }
+      },
+      "panel": {
+        "title": "Panel number reserved for HA",
+        "description": "Use a dedicated number recognized by the controller program. Changing it clears all mappings. Clear the number to return to greeting-only mode.",
+        "data": {
+          "panel": "Panel number reserved for HA"
+        }
+      },
+      "select": {
+        "title": "Which signal arrived?",
+        "description": "Newest first. A documented address can also be typed. If empty, operate a known wall control and reopen this step.",
+        "data": {
+          "signal": "Signal"
+        }
+      },
+      "name": {
+        "title": "{signal}",
+        "description": "Feedback alone does not verify a control address. Only approve a verified action. Read-only sensors need no approval.",
+        "data": {
+          "name": "Name",
+          "role": "Type",
+          "approve": "I verified and authorize control of this address"
+        }
+      },
+      "lock": {
+        "title": "Remove all buttons and dimmers?",
+        "description": "Sensors remain. You must remap controls to restore them."
+      },
+      "remove": {
+        "title": "Which mapping should be removed?",
+        "data": {
+          "signal": "Signal"
+        }
+      }
+    },
+    "abort": {
+      "no_options": "This mode needs no other settings.",
+      "unchanged": "Nothing changed."
+    },
+    "error": {
+      "invalid_item": "Choose a type and a name of 1 to 75 characters.",
+      "invalid_panel": "Use an assigned number from 10000 to 19999 or leave blank.",
+      "approve": "Verify the address and approve control first.",
+      "invalid_signal": "Choose a listed signal or check the address format in the README."
+    }
+  },
+  "selector": {
+    "role": {
+      "options": {
+        "indicator": "Indicator only",
+        "button": "Momentary button",
+        "value": "Numeric feedback",
+        "temp": "Temperature in °C",
+        "temp10": "Temperature in tenths of °C",
+        "dimmer": "Dimmer from 0 to 255"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "connection": {
+        "name": "Connection status",
+        "state": {
+          "ready": "Communicating",
+          "connecting": "Connecting",
+          "listening": "Listening",
+          "registering": "Registering panel",
+          "waiting": "Waiting for feedback",
+          "needs_panel": "ICSP detected, panel number needed",
+          "unsupported": "Unsupported connection",
+          "invalid_frame": "Invalid frame",
+          "wrong_panel": "Address mismatch",
+          "rejected": "Controller rejected message",
+          "disconnected": "Disconnected",
+          "no_greeting": "No greeting received",
+          "unconfirmed": "Panel registration unconfirmed"
+        }
+      },
+      "latest": {
+        "name": "Last signal"
+      }
+    }
+  }
+}

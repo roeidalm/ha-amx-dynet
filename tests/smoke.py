@@ -1,0 +1,327 @@
+"""End-to-end isolated HA setup with fragmenting TCP peers on loopback."""
+
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+from struct import pack
+from unittest.mock import patch
+
+import yaml
+from dynalite_devices_lib.dynet import DynetPacket as Ref
+from homeassistant import bootstrap, loader
+from homeassistant.const import __version__
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.template import Template
+
+DOMAIN = "amx_dynet"
+
+
+def master(op, body, target=11007, system=7):
+    header = (
+        bytes([2])
+        + pack(">H", 19 + len(body))
+        + bytes.fromhex("02000001")
+        + pack(">HHHHH", target, 1, system, 0, 1)
+        + bytes.fromhex("0f0001")
+        + pack(">H", op)
+    )
+    msg = header + body
+    return msg + bytes([sum(msg) % 256])
+
+
+async def receive(reader):
+    prefix = await reader.readexactly(3)
+    body = await reader.readexactly(int.from_bytes(prefix[1:], "big") + 1)
+    msg = prefix + body
+    assert sum(msg[:-1]) % 256 == msg[-1]
+    return int.from_bytes(msg[20:22], "big"), msg[22:-1]
+
+
+async def quiet(reader):
+    try:
+        async with asyncio.timeout(0.2):
+            data = await reader.read(1)
+            raise AssertionError(f"unexpected data or EOF {data!r}")
+    except TimeoutError:
+        pass
+
+
+async def run(hass):
+    from custom_components.amx_dynet import dynet
+    from custom_components.amx_dynet.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    for i in range(1, 255):
+        point = dynet.Point("light", 3, i)
+        for level in [0, 1, 128, 254, 255]:
+            assert (
+                dynet.command(point, level)
+                == Ref.set_channel_level_packet(3, i, level / 255, 0.5).msg
+            )
+        assert dynet.query(point) == Ref.request_channel_level_packet(3, i).msg
+        assert (
+            dynet.command(dynet.Point("preset", 4, i))
+            == Ref.select_area_preset_packet(4, i, 0.5).msg
+        )
+    print("1778 DyNet frames OK")
+    manager = hass.config_entries
+
+    async def setup(mode, **data):
+        menu = await manager.flow.async_init(DOMAIN, context={"source": "user"})
+        result = await manager.flow.async_configure(
+            menu["flow_id"], {"next_step_id": mode}
+        )
+        if data:
+            result = await manager.flow.async_configure(result["flow_id"], data)
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        entry = result["result"]
+        assert entry.state.name == "LOADED", entry.state
+        return entry
+
+    async def options(entry, step, *inputs):
+        menu = await manager.options.async_init(entry.entry_id)
+        assert step in menu["menu_options"], menu
+        form = await manager.options.async_configure(
+            menu["flow_id"], {"next_step_id": step}
+        )
+        for row in inputs:
+            form = await manager.options.async_configure(form["flow_id"], row)
+        assert form["type"] == "create_entry", form
+        await hass.async_block_till_done()
+
+    async def bind(entry, key, role=None):
+        data = {"name": "בדיקה", "approve": True}
+        if role:
+            data["role"] = role
+        await options(entry, "select", {"signal": key}, data)
+
+    async def invoke(entity, service, **args):
+        await hass.services.async_call(
+            entity.split(".")[0], service, {"entity_id": entity, **args}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+    async def wait_state(entity, state):
+        for _ in range(100):
+            value = hass.states.get(entity)
+            if value and value.state == state:
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError((entity, state, value))
+
+    demo = await setup("demo")
+    await invoke("light.amx_dynet_demo_light_1_1", "turn_on", brightness=40)
+    await invoke("button.amx_dynet_demo_preset_1_4", "press")
+    await wait_state("light.amx_dynet_demo_light_1_1", "off")
+    await wait_state("sensor.amx_dynet_demo_level_1_2", "23.4")
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    dashboard = yaml.safe_load((examples / "demo.yaml").read_text())
+    for section in dashboard["views"][0]["sections"]:
+        for card in section["cards"]:
+            if "entity" in card:
+                assert hass.states.get(card["entity"]), card
+            for row in card.get("entities", []):
+                assert hass.states.get(row["entity"]), row
+    template = Template((examples / "dashboard-template.jinja").read_text(), hass)
+    manager.async_update_entry(demo, title="Renamed demo")
+    assert "amx_dynet_demo" not in template.async_render(parse_result=False)
+    print("Demo and dashboard OK")
+    listen = await setup("listen", host="gateway")
+    feedback = bytes(Ref.report_channel_level_packet(3, 2, 1, 1).msg)
+    hass.bus.async_fire("dynalite_packet", {"host": "other", "packet": list(feedback)})
+    await hass.async_block_till_done()
+    assert not listen.runtime_data.seen
+    hass.bus.async_fire(
+        "dynalite_packet", {"host": "gateway", "packet": list(feedback)}
+    )
+    await wait_state("sensor.amx_dynet_listen_last", "light 3 2")
+    print("HA bus filtering OK")
+    queue = asyncio.Queue()
+    server = await asyncio.start_server(
+        lambda r, w: queue.put_nowait((r, w)), "127.0.0.1", 0
+    )
+    original = asyncio.open_connection
+
+    failures = 0
+
+    async def redirected(host, port):
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise ConnectionRefusedError("simulated master reboot")
+
+        assert host in ("192.168.1.8", "192.168.1.9", "192.168.1.10")
+        assert port in (1319, 12345)
+        return await original("127.0.0.1", server.sockets[0].getsockname()[1])
+
+    greeting = master(0x97, pack(">HH", 0, 7) + bytes(26) + b"Mock Master\0", 0)
+
+    async def join():
+        r, w = await queue.get()
+        w.write(greeting[:5])
+        await quiet(r)
+        w.write(greeting[5:] + greeting)
+        for expected in (0x97, 0x97, 0x90, 0x91, 0x92, 0x93, 0x94, 0x98):
+            op, data = await receive(r)
+            assert op == expected, (op, expected)
+            assert data[:2] == pack(">H", 11007)
+        w.write(master(0x501, pack(">HH", 11007, 7)))
+        assert (await receive(r))[0] == 0x581
+        await wait_state("sensor.amx_dynet_amx_status", "ready")
+        return r, w
+
+    async with server, asyncio.timeout(75):
+        with patch(
+            "custom_components.amx_dynet.hub.asyncio.open_connection", redirected
+        ):
+            amx = await setup("amx", host="192.168.1.8")
+            r, w = await queue.get()
+            w.write(greeting)
+            assert await r.read() == b""
+            w.close()
+            await wait_state("sensor.amx_dynet_amx_status", "needs_panel")
+            print("IP-only received greeting, no payload sent")
+            await options(amx, "panel", {"panel": "11007"})
+            r, w = await join()
+            address = pack(">4H", 11007, 1, 7, 61)
+            level = pack(">4H", 11007, 1, 7, 2)
+            w.write(master(6, address) + master(10, level + b"\x20\x00\xe9"))
+            await wait_state("sensor.amx_dynet_amx_last", "level 1 2")
+            await quiet(r)
+            try:
+                await amx.runtime_data.control("channel 1 61")
+            except HomeAssistantError:
+                pass
+            else:
+                raise AssertionError("unmapped press")
+            menu = await manager.options.async_init(amx.entry_id)
+            fid = menu["flow_id"]
+            await manager.options.async_configure(fid, {"next_step_id": "select"})
+            await manager.options.async_configure(fid, {"signal": "channel 1 61"})
+            refused = await manager.options.async_configure(
+                fid, {"role": "button", "name": "Test", "approve": False}
+            )
+            assert "approve" in refused["errors"]
+            assert "channel 1 61" not in amx.runtime_data.points
+            manager.options.async_abort(fid)
+            await bind(amx, "channel 1 61", "button")
+            await quiet(r)
+            await invoke("button.amx_dynet_amx_channel_1_61", "press")
+            assert await receive(r) == (0x84, address)
+            assert await receive(r) == (0x85, address)
+            await bind(amx, "level 1 2", "dimmer")
+            await quiet(r)
+            assert (
+                hass.states.get("light.amx_dynet_amx_level_1_2").attributes[
+                    "brightness"
+                ]
+                == 233
+            )
+            w.write(master(10, level + b"\x20\x00\x28"))
+            await wait_state("light.amx_dynet_amx_level_1_2", "on")
+            await invoke("light.amx_dynet_amx_level_1_2", "turn_on", brightness=115)
+            assert await receive(r) == (0x8A, level + bytes([32, 0, 115]))
+            dashboard = template.async_render(parse_result=False)
+            live = json.loads(dashboard)
+            print("live dashboard", dashboard[:130])
+            assert (
+                "light.amx_dynet_amx_level_1_2" in dashboard
+                and "button.amx_dynet_amx_channel_1_61" in dashboard
+            )
+            assert "demo_light" not in dashboard and len(live["views"]) == 1
+            d = await async_get_config_entry_diagnostics(hass, amx)
+            assert d["received_message_counts"]["0x0097"] == 2
+            assert "192.168." not in str(d) and "11007" not in str(d)
+            failures = 1
+            w.close()
+            await wait_state("sensor.amx_dynet_amx_status", "disconnected")
+            r, w = await join()
+            assert failures == 0
+            await quiet(r)
+            assert await manager.async_reload(amx.entry_id)
+            assert await r.read() == b""
+            w.close()
+            r, w = await join()
+            await quiet(r)
+            assert amx.runtime_data.panel_id == 11007
+            assert set(amx.runtime_data.points) == {"channel 1 61", "level 1 2"}
+            assert hass.states.get("light.amx_dynet_amx_level_1_2").state == "unknown"
+            w.write(master(10, level + bytes([32, 0, 78])))
+            await wait_state("light.amx_dynet_amx_level_1_2", "on")
+            assert (
+                hass.states.get("light.amx_dynet_amx_level_1_2").attributes[
+                    "brightness"
+                ]
+                == 78
+            )
+            print("AMX retry after refused TCP, silent reconnect and mapping reload OK")
+            await options(amx, "lock", {})
+            await quiet(r)
+            assert not amx.runtime_data.points
+            assert hass.states.get("button.amx_dynet_amx_channel_1_61") is None
+            w.write(master(2, b""))
+            assert await r.read() == b""
+            w.close()
+            await wait_state("sensor.amx_dynet_amx_status", "rejected")
+            print(
+                "ICSP registration, filtered mapping, press/release, level, reconnect, lock, rejection OK"
+            )
+            bad = await setup("amx", host="192.168.1.10", panel="12000")
+            r, w = await queue.get()
+            w.write(b"not ICSP")
+            assert await r.read() == b""
+            w.close()
+            assert bad.runtime_data.status == "unsupported"
+            dy = await setup("dynet", host="192.168.1.9")
+            r, w = await queue.get()
+            w.write(feedback)
+            await wait_state("sensor.amx_dynet_dynet_last", "light 3 2")
+            await quiet(r)
+            await bind(dy, "light 3 2")
+            await quiet(r)
+            w.write(b"noise" + feedback)
+            await wait_state("light.amx_dynet_dynet_light_3_2", "on")
+            await invoke("light.amx_dynet_dynet_light_3_2", "turn_off")
+            assert (
+                await r.readexactly(8) == Ref.set_channel_level_packet(3, 2, 0, 0.5).msg
+            )
+            assert await r.readexactly(8) == Ref.request_channel_level_packet(3, 2).msg
+            w.write(Ref.report_channel_level_packet(3, 2, 0, 0).msg)
+            await wait_state("light.amx_dynet_dynet_light_3_2", "off")
+            while "light 3 2" not in dy.runtime_data.confirmed:
+                await asyncio.sleep(0.01)
+            assert not hass.states.get(
+                "light.amx_dynet_dynet_light_3_2"
+            ).attributes.get("assumed_state")
+            assert queue.empty()
+            for entry in (amx, bad, dy, listen, demo):
+                assert await manager.async_unload(entry.entry_id)
+            assert await r.read() == b""
+            w.close()
+            print(
+                "Unsupported endpoint stop, DyNet active/observe, feedback and unload OK"
+            )
+
+
+async def main():
+    with tempfile.TemporaryDirectory() as folder:
+        hass = HomeAssistant(folder)
+        loader.async_setup(hass)
+        hass.config.skip_pip = True
+        assert await bootstrap.async_from_config_dict(
+            {"homeassistant": {"time_zone": "UTC"}}, hass
+        )
+        await hass.async_start()
+        try:
+            await run(hass)
+            print("PASS", __version__)
+        finally:
+            await hass.async_stop(force=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
