@@ -1,8 +1,11 @@
 """End-to-end isolated HA setup with fragmenting TCP peers on loopback."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import tempfile
+from uuid import uuid4
+import traceback
 from pathlib import Path
 from struct import pack
 from unittest.mock import patch
@@ -10,10 +13,12 @@ from unittest.mock import patch
 import yaml
 from dynalite_devices_lib.dynet import DynetPacket as Ref
 from homeassistant import bootstrap, loader
+from homeassistant.components import file_upload
 from homeassistant.const import __version__
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.template import Template
+from homeassistant.helpers.data_entry_flow import FlowManagerIndexView
 
 DOMAIN = "amx_dynet"
 
@@ -74,7 +79,7 @@ async def run(hass):
         result = await manager.flow.async_configure(
             menu["flow_id"], {"next_step_id": mode}
         )
-        if data:
+        if data or mode == "amx":
             result = await manager.flow.async_configure(result["flow_id"], data)
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done()
@@ -89,9 +94,25 @@ async def run(hass):
             menu["flow_id"], {"next_step_id": step}
         )
         for row in inputs:
+            assert form["type"] == "form", form
+            schema = FlowManagerIndexView(manager.options)._prepare_result_json(form)[
+                "data_schema"
+            ]
+            json.dumps(schema)
             form = await manager.options.async_configure(form["flow_id"], row)
         assert form["type"] == "create_entry", form
         await hass.async_block_till_done()
+
+    async def upload(entry, path, exclude):
+        # Stage bytes under HA's real upload lifecycle, without binding an HTTP port.
+        uid = uuid4().hex
+        base = Path(hass.config.config_dir) / "uploads"
+        data = file_upload.FileUploadData(base, {uid: path.name})
+        hass.data["file_upload"] = data
+        (base / uid).mkdir(parents=True)
+        (base / uid / path.name).write_bytes(path.read_bytes())
+        await options(entry, "upload", {"file": uid}, {"exclude": exclude})
+        assert not (base / uid).exists() and not data.files
 
     async def bind(entry, key, role=None):
         data = {"name": "בדיקה", "approve": True}
@@ -174,11 +195,62 @@ async def run(hass):
         await wait_state("sensor.amx_dynet_amx_status", "ready")
         return r, w
 
-    async with server, asyncio.timeout(75):
+    @asynccontextmanager
+    async def peer():
+        try:
+            yield
+        finally:
+            server.close()
+            server.close_clients()
+            await server.wait_closed()
+
+    async with peer(), asyncio.timeout(75):
         with patch(
             "custom_components.amx_dynet.hub.asyncio.open_connection", redirected
         ):
-            amx = await setup("amx", host="192.168.1.8")
+            amx = await setup("amx")
+            assert amx.runtime_data.status == "offline"
+            assert hass.states.get("sensor.amx_dynet_amx_gaps").state == "unknown"
+            sample = Path(hass.config.config_dir) / "sample.xml"
+            sample.write_text(
+                '<page type="page"><name>Hall</name><button type="general"><na>Lamp</na><ch>7</ch></button></page>'
+            )
+            await upload(amx, sample, [])
+            assert amx.runtime_data.points["channel 1 7"]["proposal"] == {
+                "type": "button"
+            }
+            assert not hass.states.get("button.amx_dynet_amx_channel_1_7")
+            await options(amx, "remove", {"signal": "channel 1 7"})
+            await options(
+                amx,
+                "select",
+                {"signal": "level 1 4"},
+                {"name": "Level", "role": "number"},
+                {"min": 20, "max": 40},
+            )
+            assert amx.runtime_data.points["level 1 4"]["type"] == "value"
+            await options(amx, "remove", {"signal": "level 1 4"})
+            await upload(
+                amx,
+                examples / "panel.csv",
+                ["channel 1 61", "channel 1 62", "level 1 2", "level 2 4"],
+            )
+            assert list(amx.runtime_data.points) == ["level 1 3"]
+            assert amx.runtime_data.points["level 1 3"]["type"] == "value"
+            await options(
+                amx,
+                "select",
+                {"signal": "level 1 3"},
+                {"name": "Target", "role": "value"},
+            )
+            assert amx.runtime_data.points["level 1 3"]["proposal"] == {
+                "type": "number",
+                "min": 18,
+                "max": 28,
+            }
+            assert not hass.states.get("number.amx_dynet_amx_level_1_3")
+            assert queue.empty()
+            await options(amx, "connect", {"host": "192.168.1.8"})
             r, w = await queue.get()
             w.write(greeting)
             assert await r.read() == b""
@@ -187,6 +259,37 @@ async def run(hass):
             print("IP-only received greeting, no payload sent")
             await options(amx, "panel", {"panel": "11007"})
             r, w = await join()
+            assert amx.runtime_data.points["level 1 3"]["proposal"]["min"] == 18
+            menu = await manager.options.async_init(amx.entry_id)
+            fid = menu["flow_id"]
+            await manager.options.async_configure(fid, {"next_step_id": "enable"})
+            refused = await manager.options.async_configure(
+                fid, {"signals": ["level 1 3"], "approve": False}
+            )
+            assert refused["errors"].get("approve") == "approve"
+            manager.options.async_abort(fid)
+            await options(amx, "enable", {"signals": ["level 1 3"], "approve": True})
+            await quiet(r)
+            num = "number.amx_dynet_amx_level_1_3"
+            assert hass.states.get(num).attributes["min"] == 18
+            try:
+                await amx.runtime_data.control("level 1 3", 17, role="number")
+            except HomeAssistantError:
+                pass
+            else:
+                raise AssertionError("out of range")
+            await quiet(r)
+            await invoke(num, "set_value", value=23)
+            nt = pack(">4H", 11007, 1, 7, 3)
+            assert await receive(r) == (0x8A, nt + bytes([32, 0, 23]))
+            assert hass.states.get(num).state == "unknown"
+            w.write(master(10, nt + bytes([32, 0, 22])))
+            await wait_state(num, "22")
+            await options(amx, "remove", {"signal": "level 1 3"})
+            assert not hass.states.get(num)
+            print(
+                "Offline import, file cleanup, connection, control approval, number bounds and feedback OK"
+            )
             address = pack(">4H", 11007, 1, 7, 61)
             level = pack(">4H", 11007, 1, 7, 2)
             w.write(master(6, address) + master(10, level + b"\x20\x00\xe9"))
@@ -208,7 +311,15 @@ async def run(hass):
             assert "approve" in refused["errors"]
             assert "channel 1 61" not in amx.runtime_data.points
             manager.options.async_abort(fid)
+            await wait_state("sensor.amx_dynet_amx_gaps", "3")
+            await options(amx, "observe", {"exclude": ["level 1 3"]})
+            await wait_state("sensor.amx_dynet_amx_gaps", "1")
+            feedback_id = "binary_sensor.amx_dynet_amx_channel_1_61"
+            await wait_state(feedback_id, "on")
+            assert hass.states.get("sensor.amx_dynet_amx_level_1_2").state == "233"
+            assert hass.states.get("button.amx_dynet_amx_channel_1_61") is None
             await bind(amx, "channel 1 61", "button")
+            await wait_state(feedback_id, "on")
             await quiet(r)
             await invoke("button.amx_dynet_amx_channel_1_61", "press")
             assert await receive(r) == (0x84, address)
@@ -234,6 +345,9 @@ async def run(hass):
             )
             assert "demo_light" not in dashboard and len(live["views"]) == 1
             d = await async_get_config_entry_diagnostics(hass, amx)
+            assert (
+                d["unmapped_signals"] == ["level 1 3"] and d["coverage"]["enabled"] == 2
+            )
             assert d["received_message_counts"]["0x0097"] == 2
             assert "192.168." not in str(d) and "11007" not in str(d)
             failures = 1
@@ -261,7 +375,19 @@ async def run(hass):
             print("AMX retry after refused TCP, silent reconnect and mapping reload OK")
             await options(amx, "lock", {})
             await quiet(r)
-            assert not amx.runtime_data.points
+            assert amx.runtime_data.points["channel 1 61"]["type"] == "indicator"
+            assert amx.runtime_data.points["level 1 2"]["type"] == "value"
+            assert hass.states.get("light.amx_dynet_amx_level_1_2") is None
+            await options(
+                amx,
+                "enable",
+                {"signals": ["level 1 2", "channel 1 61"], "approve": True},
+            )
+            await quiet(r)
+            assert hass.states.get("button.amx_dynet_amx_channel_1_61")
+            assert hass.states.get("light.amx_dynet_amx_level_1_2")
+            await options(amx, "lock", {})
+            await quiet(r)
             assert hass.states.get("button.amx_dynet_amx_channel_1_61") is None
             w.write(master(2, b""))
             assert await r.read() == b""
@@ -281,7 +407,9 @@ async def run(hass):
             w.write(feedback)
             await wait_state("sensor.amx_dynet_dynet_last", "light 3 2")
             await quiet(r)
-            await bind(dy, "light 3 2")
+            await options(dy, "observe", {})
+            await wait_state("sensor.amx_dynet_dynet_light_3_2", "255")
+            await bind(dy, "light 3 2", "dimmer")
             await quiet(r)
             w.write(b"noise" + feedback)
             await wait_state("light.amx_dynet_dynet_light_3_2", "on")
@@ -319,6 +447,12 @@ async def main():
         try:
             await run(hass)
             print("PASS", __version__)
+        except Exception:
+            traceback.print_exc()
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                if entry.state.name == "LOADED":
+                    await hass.config_entries.async_unload(entry.entry_id)
+            raise
         finally:
             await hass.async_stop(force=True)
 

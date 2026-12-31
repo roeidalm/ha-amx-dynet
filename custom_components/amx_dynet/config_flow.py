@@ -7,7 +7,8 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN, TYPES, normalize
+from . import batch
+from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN, TYPES, WRITES, normalize, readonly
 
 NETWORKS = [IPv4Network(i) for i in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
@@ -30,6 +31,18 @@ def choose(items, custom=False, translation=None):
             custom_value=custom,
             mode=selector.SelectSelectorMode.DROPDOWN,
             **({"translation_key": translation} if translation else {}),
+        )
+    )
+
+
+def many(items):
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            multiple=True,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+            options=[
+                {"value": k, "label": batch.label(k, v)} for k, v in items.items()
+            ],
         )
     )
 
@@ -70,9 +83,17 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         fields = {vol.Required("host"): str}
         if mode == AMX:
-            fields[vol.Optional("panel")] = str
+            fields = {vol.Optional("host"): str, vol.Optional("panel"): str}
         if data is not None:
-            host = data["host"].strip()
+            host = data.get("host", "").strip()
+            if mode == AMX and not host and not data.get("panel", "").strip():
+                await self.async_set_unique_id("amx_plan")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="AMX NetLinx · Offline",
+                    data={"mode": AMX},
+                    options={"panel": 0},
+                )
             options = {}
             settings = {"mode": mode}
             if mode == LISTEN:
@@ -121,17 +142,155 @@ class Options(config_entries.OptionsFlow):
         return self.config_entry.data["mode"]
 
     def save(self, **changes):
+        if self.initial != (self.config_entry.data, self.config_entry.options):
+            return self.async_abort(reason="changed")
+        if len(changes.get("points", {})) > batch.MAX_POINTS:
+            return self.async_abort(reason="limit")
         return self.async_create_entry(data={**self.config_entry.options, **changes})
+
+    @property
+    def seen(self):
+        return self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+
+    @property
+    def can_map(self):
+        return self.mode == DYNET or (
+            self.mode == AMX
+            and "host" in self.config_entry.data
+            and self.config_entry.options.get("panel")
+        )
 
     async def async_step_init(self, user_input=None):
         if self.mode in (DEMO, LISTEN):
             return self.async_abort(reason="no_options")
-        items = ["panel"] if self.mode == AMX else []
-        if self.mode != AMX or self.config_entry.options.get("panel"):
-            items.insert(0, "select")
+        self.initial = (self.config_entry.data, self.config_entry.options)
+        items = ["select", "upload"]
+        if self.can_map and self.seen.keys() - self.points.keys():
+            items.append("observe")
+        if self.can_map and any("proposal" in v for v in self.points.values()):
+            items.append("enable")
+        if self.mode == AMX:
+            items.append("panel" if "host" in self.config_entry.data else "connect")
         if self.points:
-            items += ["remove", "lock"]
+            items.append("remove")
+        if any(v["type"] in WRITES for v in self.points.values()):
+            items.append("lock")
         return self.async_show_menu(step_id="init", menu_options=items)
+
+    async def async_step_connect(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                host, port = endpoint(user_input["host"], AMX)
+            except ValueError:
+                errors["host"] = "invalid_host"
+            else:
+                uid = f"{host}:{port}"
+                manager = self.hass.config_entries
+                if "host" in self.config_entry.data or any(
+                    e.unique_id == uid for e in manager.async_entries(DOMAIN)
+                ):
+                    return self.async_abort(reason="already_configured")
+                manager.async_update_entry(
+                    self.config_entry,
+                    data={"mode": AMX, "host": host, "port": port},
+                    unique_id=uid,
+                    title=f"AMX NetLinx · {host}",
+                )
+                return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="connect",
+            data_schema=vol.Schema({vol.Required("host"): str}),
+            errors=errors,
+        )
+
+    async def async_step_upload(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                incoming, skipped = await self.hass.async_add_executor_job(
+                    batch.load_file, self.hass, user_input["file"], self.mode
+                )
+            except (ValueError, OSError, KeyError, LookupError):
+                errors["file"] = "invalid_profile"
+            else:
+                return await self._preview(incoming, skipped)
+        accept = ".csv,.xml,.xma,.zip" if self.mode == AMX else ".csv"
+        return self.async_show_form(
+            step_id="upload",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("file"): selector.FileSelector(
+                        selector.FileSelectorConfig(accept=accept)
+                    )
+                }
+            ),
+            description_placeholders={"formats": accept},
+            errors=errors,
+        )
+
+    async def async_step_observe(self, user_input=None):
+        return await self._preview(batch.observations(self.seen, self.points), 0)
+
+    async def _preview(self, incoming, skipped):
+        try:
+            self.candidates = batch.merge(self.points, incoming)
+        except ValueError:
+            return self.async_abort(reason="limit")
+        self.duplicates = len(incoming) - len(self.candidates)
+        self.skipped = skipped
+        return await self.async_step_preview()
+
+    async def async_step_preview(self, user_input=None):
+        if user_input is not None:
+            ignore = set(user_input.get("exclude", []))
+            add = {k: v for k, v in self.candidates.items() if k not in ignore}
+            if not add:
+                return self.async_abort(reason="unchanged")
+            return self.save(points={**self.points, **add})
+        fields = {}
+        if self.candidates:
+            fields[vol.Optional("exclude")] = many(self.candidates)
+        return self.async_show_form(
+            step_id="preview",
+            data_schema=vol.Schema(fields),
+            description_placeholders={
+                "new": str(len(self.candidates)),
+                "duplicates": str(self.duplicates),
+                "skipped": str(self.skipped),
+                "pending": str(sum("proposal" in v for v in self.candidates.values())),
+            },
+        )
+
+    async def async_step_enable(self, user_input=None):
+        pending = {k: v for k, v in self.points.items() if "proposal" in v}
+        if not pending or not self.can_map:
+            return self.async_abort(reason="unchanged")
+        errors = {}
+        if user_input is not None:
+            selected = set(user_input["signals"])
+            if (
+                not selected
+                or not selected <= pending.keys()
+                or not user_input.get("approve")
+            ):
+                errors["approve"] = "approve"
+            else:
+                changes = {
+                    k: {"name": pending[k]["name"], **pending[k]["proposal"]}
+                    for k in selected
+                }
+                return self.save(points={**self.points, **changes})
+        return self.async_show_form(
+            step_id="enable",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("signals"): many(pending),
+                    vol.Required("approve", default=False): bool,
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_panel(self, user_input=None):
         errors = {}
@@ -142,8 +301,13 @@ class Options(config_entries.OptionsFlow):
                 errors["panel"] = "invalid_panel"
             else:
                 if number != self.config_entry.options.get("panel", 0):
-                    self.hass.data[DOMAIN][self.config_entry.entry_id].clear()
-                    return self.save(panel=number, points={})
+                    self.seen.clear()
+                    return self.save(
+                        panel=number,
+                        points={}
+                        if self.config_entry.options.get("panel")
+                        else self.points,
+                    )
                 return self.async_abort(reason="unchanged")
         default = str(self.config_entry.options.get("panel") or "")
         return self.async_show_form(
@@ -161,13 +325,28 @@ class Options(config_entries.OptionsFlow):
                 errors["signal"] = "invalid_signal"
             else:
                 return await self.async_step_name()
-        seen = self.hass.data[DOMAIN][self.config_entry.entry_id]
+        seen, points = self.seen, self.points
         picks = [
-            {"label": f"{key}  (×{seen[key]})", "value": key} for key in reversed(seen)
+            {"label": f"＋ {key} · ×{seen[key]}", "value": key}
+            for key in reversed(seen)
+            if key not in points
         ]
+        for key, item in points.items():
+            marker = (
+                "✓" if item["type"] in WRITES else "○" if "proposal" in item else "◦"
+            )
+            picks.append(
+                {
+                    "label": f"{marker} {batch.label(key, item)} · ×{seen.get(key, 0)}",
+                    "value": key,
+                }
+            )
         field = choose(picks, True) if picks else str
         return self.async_show_form(
             step_id="select",
+            description_placeholders={
+                k: str(v) for k, v in batch.coverage(points, seen).items()
+            },
             data_schema=vol.Schema({vol.Required("signal"): field}),
             errors=errors,
         )
@@ -182,22 +361,76 @@ class Options(config_entries.OptionsFlow):
             name = user_input["name"].strip()
             if role not in types or not 1 <= len(name) <= 75:
                 errors["base"] = "invalid_item"
-            elif role in ("button", "dimmer") and not user_input.get("approve"):
+            elif role in WRITES and self.can_map and not user_input.get("approve"):
                 errors["approve"] = "approve"
+            elif role == "number":
+                self.level_name = name
+                return await self.async_step_limits()
             else:
+                item = {"name": name, "type": role}
+                if role == current.get("type") and "proposal" in current:
+                    item["proposal"] = current["proposal"]
                 return self.save(
-                    points={**self.points, key: {"name": name, "type": role}}
+                    points={
+                        **self.points,
+                        key: item if self.can_map else readonly(key, item),
+                    }
                 )
         fields = {vol.Required("name", default=current.get("name", "")): str}
         if len(types) > 1:
             fields[vol.Required("role", default=current.get("type", types[0]))] = (
                 choose(list(types), translation="role")
             )
-        fields[vol.Required("approve", default=False)] = bool
+        if self.can_map:
+            fields[vol.Required("approve", default=False)] = bool
         return self.async_show_form(
-            step_id="name",
+            step_id="name" if self.can_map else "prepare",
             description_placeholders={"signal": key},
             data_schema=vol.Schema(fields),
+            errors=errors,
+        )
+
+    async def async_step_prepare(self, user_input=None):
+        return await self.async_step_name(user_input)
+
+    async def async_step_limits(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            low, high = user_input["min"], user_input["max"]
+            if (
+                0 <= low < high <= 255
+                and float(low).is_integer()
+                and float(high).is_integer()
+            ):
+                key = self.selected
+                item = {
+                    "type": "number",
+                    "name": self.level_name,
+                    "min": int(low),
+                    "max": int(high),
+                }
+                return self.save(
+                    points={
+                        **self.points,
+                        key: item if self.can_map else readonly(key, item),
+                    }
+                )
+            errors["base"] = "invalid_range"
+        current = self.points.get(self.selected, {})
+        spec = current.get("proposal", current)
+        field = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+            )
+        )
+        return self.async_show_form(
+            step_id="limits",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(k, default=spec.get(k, vol.UNDEFINED)): field
+                    for k in ("min", "max")
+                }
+            ),
             errors=errors,
         )
 
@@ -216,11 +449,5 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_lock(self, user_input=None):
         if user_input is not None:
-            return self.save(
-                points={
-                    k: v
-                    for k, v in self.points.items()
-                    if v["type"] not in ("button", "dimmer")
-                }
-            )
+            return self.save(points={k: readonly(k, v) for k, v in self.points.items()})
         return self.async_show_form(step_id="lock", data_schema=vol.Schema({}))

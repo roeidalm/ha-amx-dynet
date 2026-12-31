@@ -2,15 +2,17 @@
 
 [Install via HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) · [Releases](https://github.com/roeidalm/ha-amx-dynet/releases/latest) · [Technical notes](TECHNICAL.md)
 
-Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to Home Assistant. Start with the built-in offline demo or a read-only greeting check at a known AMX address. The first release is experimental and has been tested against simulators. It supports plain ICSP only. Use a separate, assigned panel ID for an active session.
+Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to Home Assistant. Start with the built-in offline demo or a read-only greeting check at a known AMX address. This release is experimental and has been tested against simulators. Leave both AMX fields blank to prepare a mapping offline. It supports plain ICSP only. Use a separate, assigned panel ID for an active session.
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.1.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.2.0.zip` into your HA configuration folder.
+
+For bulk setup, open **Configure → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv) or TPanel XML pages. Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
 
 ## התקנה ובדיקה בעברית
 
-רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.1.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
+רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.2.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -27,6 +29,18 @@ Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. O
 
 **לא ברור מה קרה?** בתפריט של רשומת האינטגרציה הורידו אבחון. קוד הרכיב מחזיר מוני הודעות ומזהי אותות ללא כתובות IP, מזהי פאנל, תוכן הודעות או סיסמאות. לפני שיתוף קובץ בדקו גם את נתוני הסביבה ש־HA עצמו מוסיף.
 
+## הכנה מראש ובדיקת חוסרים
+
+1. **בלי גישה לרשת הבית** בחרו בקר AMX והשאירו את שני השדות ריקים. תיווצר רשומה להכנה בלבד בלי לפתוח חיבור. אפשר להכין תוכנית אחת כזאת בכל פעם.
+2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
+3. **בתצוגה המקדימה** פתחו את הרשימה כדי לבדוק את השמות. סמנו רק מה להשמיט. שמירה מוסיפה חיישנים בלבד ומשאירה כתובות קיימות ללא שינוי. גם דוח שהתקבל בהצלחה עשוי להכיל חלקים שהקורא לא מכיר.
+4. **בבית** בחרו חיבור התוכנית לבקר והזינו כתובת. לאחר הבדיקה הראשונית הוסיפו רק מספר פאנל ייעודי שהוקצה בתוכנית ורק אם החיבור תואם. בהקצאה הראשונה נשמרת ההכנה. שינוי או הסרה של מספר שכבר הוגדר מוחקים את המיפויים.
+5. **בלי קובץ** הפעילו מהאייפד או מהקיר פעולה מוכרת. אם התקבל משוב, בחרו הוספת כל המשובים שזוהו. ייווצרו חיישנים לפי כתובת. אם תשיגו קובץ בהמשך, הסירו קודם כתובות חלקיות שרוצים להחליף. הייבוא אינו דורס עריכות.
+6. **לבדיקת חוסרים** פתחו ניהול פעולות ובדיקת חוסרים. הסימן ＋ מציין משוב ללא מיפוי, ×0 מציין כתובת שאינה ברשימת המשובים האחרונים, ○ מציין הצעה שממתינה לאישור ו־✓ מציין שליטה פעילה. החיישן ״אותות ללא מיפוי״ סופר רק את ההפרש בין המשובים האחרונים למיפוי. אפס אינו מעיד שכל הבית נתמך. הרשימה מוגבלת ל־512 כתובות ונמחקת בהפעלה מחדש של HA. המיפויים נשמרים.
+7. **להפעלת שליטה** בחרו אישור פעולות שהוכנו. סמנו יחד רק פעולות שווידאתם את משמעותן. השמירה עצמה לא שולחת פקודת הפעלה. בחרו מעבר לקריאה בלבד כדי לבטל את כל הרשאות השליטה ברשומה ולשמור את ההצעות.
+
+אם נדרשת הזדהות או הצפנה, השאירו את ההגנות ואת הפאנל הפעיל במקומם. [פירוט על הגדרות ICSP ואפשרויות חיבור](TECHNICAL.md#protected-controllers).
+
 ## חיבור ושליטה
 
 - **AMX** עובד בגרסה זו רק מול ICSP רגיל ללא הזדהות וללא הצפנה ברשת מקומית מהימנה. כשיש מספר פאנל נפרד שמוגדר בתוכנית עבור HA, הוסיפו אותו דרך הגדרה ← מספר הפאנל. אל תנחשו מספר ואל תשתמשו במספר של האייפד. אם נדרש אימות או חיבור מוצפן, יש לקבל גישה מוסדרת ולקוח מתאים. אין לשנות את רמת האבטחה. רישום פאנל יכול להפעיל לוגיקה שהמתקין הגדיר בעליית פאנל, גם לפני מיפוי. אין שינוי בקוד הבקר.
@@ -35,18 +49,18 @@ Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. O
 
 ## הוספת פעולה אחת
 
-הפעילו תאורה מוכרת ממתג קיר או מהאייפד. בחרו הגדרה ← **זיהוי והוספת פעולה**. האות האחרון מופיע ראשון. תנו לו שם ובחרו את התפקיד שלו. כשהתוכנית לא שולחת משוב לפאנל החדש, לא יופיע אות. במקרה זה נדרש מיפוי מהמתקין או מקובץ הפרויקט. אפשר להקליד כתובת ידועה גם ידנית.
+הפעילו תאורה מוכרת ממתג קיר או מהאייפד. בחרו הגדרה ← **ניהול פעולות ובדיקת חוסרים**. משובים חדשים ללא מיפוי מופיעים בראש הרשימה. תנו לו שם ובחרו את התפקיד שלו. כשהתוכנית לא שולחת משוב לפאנל החדש, לא יופיע אות. במקרה זה נדרש מיפוי מהמתקין או מקובץ הפרויקט. אפשר להקליד כתובת ידועה גם ידנית.
 
 | סוג אות | שימוש אפשרי |
 | --- | --- |
-| `channel 1 61` | חיווי דיגיטלי לקריאה או כפתור לחיצה ושחרור |
-| `level 1 2` | ערך מספרי, טמפרטורה במעלות או בעשיריות, או עמעם מאומת בטווח 0–255 |
-| `light 3 2` | תאורה הניתנת לעמעום באזור 3 בערוץ 2 של DyNet |
-| `preset 3 4` | הפעלת תרחיש 4 באזור 3 של DyNet |
+| `channel 1 61` | חיווי דיגיטלי בלבד או כפתור לחיצה ושחרור עם ישות חיווי נפרדת |
+| `level 1 2` | ערך מספרי, טמפרטורה במעלות או בעשיריות, עמעם או ערך שלם בטווח מאומת בתוך 0–255 |
+| `light 3 2` | ערך בהירות או תאורה הניתנת לעמעום באזור 3 בערוץ 2 של DyNet |
+| `preset 3 4` | מונה הודעות או הפעלת תרחיש 4 באזור 3 של DyNet |
 
-כל אות תומך במיפוי אחד בכל פעם. הכתובות בדוגמאות להמחשה בלבד. קבלת משוב בכתובת מסוימת אינה מאמתת שזו כתובת ההפעלה. **פקודת שליטה זמינה רק לאחר בחירת כפתור או עמעם ואישור מפורש.** אין לאשר שליטה על עומסים לא מזוהים. פקודת AMX נשלחת פעם אחת. הפעלה לא מבטיחה שהפעולה התבצעה. מומלץ לבדוק מול החדר עצמו. ניתן להסיר את כל מיפויי השליטה בתפריט ההגדרות בלי למחוק חיישנים.
+כל אות תומך במיפוי אחד בכל פעם. הכתובות בדוגמאות להמחשה בלבד. קבלת משוב בכתובת מסוימת אינה מאמתת שזו כתובת ההפעלה. **פקודת שליטה זמינה רק לאחר אישור מפורש של כפתור, עמעם או ערך ניתן לשינוי.** אין לאשר שליטה על עומסים לא מזוהים. פקודת AMX נשלחת פעם אחת. הפעלה לא מבטיחה שהפעולה התבצעה. מומלץ לבדוק מול החדר עצמו. ניתן לעבור לקריאה בלבד בכל עת.
 
-הרכיב מקבל רק את מה שהפרויקט שולח לפאנל שלו. הוא אינו קורא את תעבורת האייפד. בקרת אקלים מלאה, תריסים, רכיבי מדיה ורישיון TPControl אינם כלולים. ניתן למפות משוב טמפרטורה וכפתורים מתועדים אם הפרויקט מספק אותם.
+הרכיב מקבל רק את מה שהפרויקט שולח לפאנל שלו. הוא אינו קורא את תעבורת האייפד. בקרת אקלים מלאה, תריסים, רכיבי מדיה ורישיון TPControl אינם כלולים. ניתן למפות משוב טמפרטורה, כפתורים מתועדים וערך יעד שלם אם הפרויקט מספק אותם. בדקו שמשמעות היחידות והגבולות תואמת לתוכנית. השוו כל מסך ותפריט משנה לפאנל הפעיל לפני שמוותרים עליו.
 
 ## דשבורד
 

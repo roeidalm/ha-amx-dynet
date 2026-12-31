@@ -9,9 +9,9 @@ DEMO = "demo"
 LISTEN = "listen"
 TYPES = {
     "channel": ("indicator", "button"),
-    "level": ("value", "dimmer", "temp", "temp10"),
-    "light": ("dimmer",),
-    "preset": ("button",),
+    "level": ("value", "dimmer", "temp", "temp10", "number"),
+    "light": ("dimmer", "value"),
+    "preset": ("button", "counter"),
 }
 PLATFORMS = {
     "indicator": "binary_sensor",
@@ -20,6 +20,8 @@ PLATFORMS = {
     "temp": "sensor",
     "temp10": "sensor",
     "dimmer": "light",
+    "number": "number",
+    "counter": "sensor",
 }
 SAMPLES = {
     "light 1 1": {"type": "dimmer", "name": "סלון"},
@@ -45,3 +47,30 @@ def normalize(value, mode):
     elif not (1 <= p <= 254 and 1 <= n <= 254):
         raise ValueError
     return f"{kind} {p} {n}"
+
+
+WRITES = frozenset({"button", "number", "dimmer"})
+READ_AS = {
+    "channel": "indicator",
+    "level": "value",
+    "light": "value",
+    "preset": "counter",
+}
+
+
+def roles(key, item):
+    """Keep inbound channel feedback independent of the matching push action."""
+    if item["type"] == "button" and key.startswith("channel "):
+        return ("indicator", "button")
+    return (item["type"],)
+
+
+def readonly(key, item):
+    """Keep a control proposal for review without enabling an action."""
+    if item["type"] not in WRITES:
+        return item
+    return {
+        "type": READ_AS[key.split()[0]],
+        "name": item["name"],
+        "proposal": {k: v for k, v in item.items() if k in ("type", "min", "max")},
+    }

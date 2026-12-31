@@ -3,6 +3,8 @@
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfTemperature
 
+from .batch import coverage
+from .const import AMX, DYNET
 from .entity import Local, mapped
 
 
@@ -12,6 +14,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         [
             Status(hub, "status", "status", "Connection"),
             Latest(hub, "last", "last", "Last signal"),
+            *(
+                [Gaps(hub, "gaps", "gaps", "Unmapped signals")]
+                if hub.mode in (AMX, DYNET)
+                else []
+            ),
             *mapped(hub, "sensor", Value, async_add_entities),
         ]
     )
@@ -22,6 +29,7 @@ class Status(Local, SensorEntity):
     _attr_translation_key = "connection"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = [
+        "offline",
         "ready",
         "connecting",
         "listening",
@@ -73,5 +81,34 @@ class Value(Local, SensorEntity):
 
     @property
     def native_value(self):
+        if self.role == "counter":
+            return self.hub.seen.get(self.key)
         value = self.hub.values.get(self.key)
         return value / 10 if value is not None and self.role == "temp10" else value
+
+
+class Gaps(Local, SensorEntity):
+    """Expose omissions in recent feedback, never a claim of full coverage."""
+
+    _attr_translation_key = "gaps"
+    _attr_icon = "mdi:playlist-check"
+    _unrecorded_attributes = frozenset({"unmapped_signals"})
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        if not self.hub.seen:
+            return None
+        return len(self.hub.seen.keys() - self.hub.points.keys())
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            **coverage(self.hub.points, self.hub.seen),
+            "unmapped_signals": [
+                k for k in reversed(self.hub.seen) if k not in self.hub.points
+            ],
+        }

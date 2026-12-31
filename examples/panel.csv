@@ -1,0 +1,6 @@
+signal,name,type,min,max
+channel 1 61,תאורת סלון,button,,
+channel 1 62,חיווי תאורת סלון,indicator,,
+level 1 2,טמפרטורת סלון,temp10,,
+level 1 3,טמפרטורת יעד,number,18,28
+level 2 4,עמעם פינת אוכל,dimmer,,

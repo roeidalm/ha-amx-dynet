@@ -13,7 +13,7 @@
       },
       "amx": {
         "title": "AMX NetLinx",
-        "description": "Start with the IP only. Enter a dedicated, programmed panel number only for an authorized plain ICSP session without authentication. Never reuse the iPad ID. Default port 1319.",
+        "description": "Leave both fields empty to prepare offline. Enter only an IP for a greeting check. Active sessions support plain ICSP without authentication only. Use a dedicated panel number assigned to HA in the program. Keep the iPad ID separate.",
         "data": {
           "host": "IP address",
           "panel": "Panel number reserved for HA"
@@ -47,22 +47,26 @@
       "init": {
         "title": "Manage connection",
         "menu_options": {
-          "select": "Identify and add a signal",
+          "select": "Manage mappings and check gaps",
           "panel": "Panel number",
           "remove": "Remove mapping",
-          "lock": "Remove all controls"
+          "lock": "Switch to read-only",
+          "upload": "Import from a file",
+          "observe": "Add observed signals",
+          "enable": "Enable reviewed controls",
+          "connect": "Connect this plan to a controller"
         }
       },
       "panel": {
         "title": "Panel number reserved for HA",
-        "description": "Use a dedicated number recognized by the controller program. Changing it clears all mappings. Clear the number to return to greeting-only mode.",
+        "description": "Only use a dedicated ID assigned to HA for plain ICSP without authentication or encryption. The first assignment keeps your plan. Changing or clearing an existing assignment clears all mappings.",
         "data": {
           "panel": "Panel number reserved for HA"
         }
       },
       "select": {
-        "title": "Which signal arrived?",
-        "description": "Newest first. A documented address can also be typed. If empty, operate a known wall control and reopen this step.",
+        "title": "Manage mappings",
+        "description": "Mapped {mapped} · Controls {enabled} ✓ · Pending {pending} ○\n\nUnmapped signals {unmapped} ＋ · Mappings absent from recent feedback {unseen} ×0\n\nPick an item to edit or type a documented address. Only recent signals are counted. Some actions never send feedback.",
         "data": {
           "signal": "Signal"
         }
@@ -77,25 +81,76 @@
         }
       },
       "lock": {
-        "title": "Remove all buttons and dimmers?",
-        "description": "Sensors remain. You must remap controls to restore them."
+        "title": "Switch to read-only?",
+        "description": "Controls become read-only feedback. Names are kept. You can approve selected controls again later."
       },
       "remove": {
         "title": "Which mapping should be removed?",
         "data": {
           "signal": "Signal"
         }
+      },
+      "connect": {
+        "title": "Check the controller address",
+        "description": "Use only on the home network. This checks the greeting and keeps all mappings read-only. The default port is 1319.",
+        "data": {
+          "host": "IP address"
+        }
+      },
+      "prepare": {
+        "title": "{signal}",
+        "description": "Saved read-only. You can approve controls separately once a panel number has been assigned.",
+        "data": {
+          "name": "Name",
+          "role": "Type"
+        }
+      },
+      "limits": {
+        "title": "Verified working range",
+        "description": "Use only bounds verified against the controller program. Integers from 0 to 255 in the project's raw units.",
+        "data": {
+          "min": "Minimum",
+          "max": "Maximum"
+        }
+      },
+      "upload": {
+        "title": "Import a mapping",
+        "description": "Choose a local file up to 4 MiB in one of these formats {formats}. Remove secrets first. Native TP4 and TP5 files are unsupported. A preview follows.",
+        "data": {
+          "file": "File"
+        }
+      },
+      "preview": {
+        "title": "Review before adding",
+        "description": "New {new} · Existing {duplicates} · Skipped {skipped}\n\nAll new mappings start read-only. {pending} controls can be reviewed later. Open the list to review and select only items to leave out.",
+        "data": {
+          "exclude": "Exclude from import"
+        }
+      },
+      "enable": {
+        "title": "Enable controls",
+        "description": "Select only controls verified against the project. Saving permits future control from HA without sending a command.",
+        "data": {
+          "signals": "Controls to enable",
+          "approve": "I verified the selected addresses and ranges and approve these controls"
+        }
       }
     },
     "abort": {
       "no_options": "This mode needs no other settings.",
-      "unchanged": "Nothing changed."
+      "unchanged": "Nothing changed.",
+      "already_configured": "Already configured.",
+      "limit": "Up to 512 addresses per entry. Reduce the file size or remove old mappings.",
+      "changed": "Settings changed. Reopen this screen."
     },
     "error": {
       "invalid_item": "Choose a type and a name of 1 to 75 characters.",
       "invalid_panel": "Use an assigned number from 10000 to 19999 or leave blank.",
       "approve": "Verify the address and approve control first.",
-      "invalid_signal": "Choose a listed signal or check the address format in the README."
+      "invalid_signal": "Choose a listed signal or check the address format in the README.",
+      "invalid_host": "Check the host. Direct connections use a private IPv4 address with an optional :port.",
+      "invalid_range": "Use a minimum below the maximum, both between 0 and 255.",
+      "invalid_profile": "No usable mappings. Check the format, size, UTF-8 encoding and addresses against the example in the guide."
     }
   },
   "selector": {
@@ -106,7 +161,9 @@
         "value": "Numeric feedback",
         "temp": "Temperature in °C",
         "temp10": "Temperature in tenths of °C",
-        "dimmer": "Dimmer from 0 to 255"
+        "dimmer": "Dimmer from 0 to 255",
+        "number": "Number with verified limits",
+        "counter": "Preset message count"
       }
     }
   },
@@ -127,11 +184,15 @@
           "rejected": "Controller rejected message",
           "disconnected": "Disconnected",
           "no_greeting": "No greeting received",
-          "unconfirmed": "Panel registration unconfirmed"
+          "unconfirmed": "Panel registration unconfirmed",
+          "offline": "Preparing offline"
         }
       },
       "latest": {
         "name": "Last signal"
+      },
+      "gaps": {
+        "name": "Unmapped signals"
       }
     }
   }

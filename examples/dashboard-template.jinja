@@ -9,7 +9,7 @@
     {% elif id.startswith('button.') -%}
       {% set tile = dict(tile, tap_action=dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=dict(text='להפעיל את הפעולה?'))) -%}
     {% endif -%}
-    {% if id.startswith('sensor.') and (state_attr(id,'observed') is not none or state_attr(id,'device_class') == 'enum') -%}
+    {% if id.startswith('sensor.') and (state_attr(id,'observed') is not none or state_attr(id,'unmapped_signals') is not none or state_attr(id,'device_class') == 'enum') -%}
       {% set ns.health = ns.health + [tile] -%}
     {% else -%}
       {% set ns.tiles = ns.tiles + [tile] -%}

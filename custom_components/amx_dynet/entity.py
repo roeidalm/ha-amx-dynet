@@ -3,15 +3,16 @@
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo, Entity
 
-from .const import DEMO, DOMAIN, PLATFORMS
+from .const import DEMO, DOMAIN, PLATFORMS, roles
 
 
 def mapped(hub, platform, cls, add):
     hub.builders[platform] = (cls, add)
     return [
-        cls(hub, key, info["type"], info["name"])
+        cls(hub, key, role, info["name"])
         for key, info in hub.points.items()
-        if PLATFORMS[info["type"]] == platform
+        for role in roles(key, info)
+        if PLATFORMS[role] == platform
     ]
 
 
@@ -47,6 +48,13 @@ class Local(Entity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, self.hub.signal, self.async_write_ha_state
+            )
+        )
+
+        key = self.key if self.role in PLATFORMS else "monitor"
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, f"{self.hub.signal}_{key}", self.async_write_ha_state
             )
         )
 

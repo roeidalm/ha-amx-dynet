@@ -19,6 +19,7 @@ class Hub:
         self.hass = hass
         self.entry = entry
         self.mode = entry.data["mode"]
+        self.offline = self.mode == AMX and "host" not in entry.data
         self.panel_id = entry.options.get("panel", 0)
         self.points = (
             SAMPLES if self.mode == DEMO else dict(entry.options.get("points", {}))
@@ -50,7 +51,9 @@ class Hub:
 
     @callback
     def start(self):
-        if self.mode == LISTEN:
+        if self.offline:
+            self.status = "offline"
+        elif self.mode == LISTEN:
             self.status = "listening"
             self.entry.async_on_unload(
                 self.hass.bus.async_listen("dynalite_packet", self._event)
@@ -92,7 +95,7 @@ class Hub:
         self.last = key
         self.seen[key] = self.seen.get(key, 0) + 1
         self.seen.move_to_end(key)
-        if len(self.seen) > 128:
+        if len(self.seen) > 512:
             expired, _ = self.seen.popitem(last=False)
             if expired not in self.points:
                 self.values.pop(expired, None)
@@ -102,8 +105,14 @@ class Hub:
             self.confirmed.add(key)
         else:
             self.confirmed.discard(key)
+        previous = self.status
         self.status = "ready"
-        self.notify()
+        if previous != "ready" or key.startswith("preset "):
+            self.notify()
+        else:
+            # Limit steady-state work to matching entities and inventory sensors.
+            async_dispatcher_send(self.hass, f"{self.signal}_monitor")
+            async_dispatcher_send(self.hass, f"{self.signal}_{key}")
 
     async def stop(self, event=None):
         self.generation += 1
@@ -245,9 +254,11 @@ class Hub:
             self.hass, read(), "DyNet feedback"
         )
 
-    async def control(self, key, level=None):
+    async def control(self, key, level=None, *, role=None):
         item = self.points.get(key)
-        expected = "button" if level is None else "dimmer"
+        expected = (
+            "button" if level is None else "number" if role == "number" else "dimmer"
+        )
         if (
             self.mode == LISTEN
             or not item
@@ -257,6 +268,10 @@ class Hub:
             raise HomeAssistantError(
                 "This action is not mapped or the gateway is offline"
             )
+        if expected == "number" and (
+            type(level) is not int or not item["min"] <= level <= item["max"]
+        ):
+            raise HomeAssistantError("Outside the configured working range")
         if level is not None and (type(level) is not int or not 0 <= level <= 255):
             raise HomeAssistantError("Invalid level")
         if self.mode == DEMO:
