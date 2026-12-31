@@ -10,8 +10,10 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from . import dynet, icsp
-from .const import AMX, DEMO, DOMAIN, LISTEN, SAMPLES
+from . import demo, dynet, icsp
+from .devices import FEEDBACK, authorized
+from .learning import Learner
+from .const import AMX, DEMO, DOMAIN, LISTEN
 
 
 class Hub:
@@ -22,8 +24,15 @@ class Hub:
         self.offline = self.mode == AMX and "host" not in entry.data
         self.panel_id = entry.options.get("panel", 0)
         self.points = (
-            SAMPLES if self.mode == DEMO else dict(entry.options.get("points", {}))
+            demo.POINTS if self.mode == DEMO else dict(entry.options.get("points", {}))
         )
+        self.device_builders = {}
+        self.update_devices(
+            demo.DEVICES if self.mode == DEMO else entry.options.get("devices", {})
+        )
+        self.learner = Learner()
+        self.unsupported = {}
+        self.download = None
         self.seen = hass.data.setdefault(DOMAIN, {}).setdefault(
             entry.entry_id, OrderedDict()
         )
@@ -42,8 +51,38 @@ class Hub:
         self.readbacks = {}
         if self.mode == DEMO:
             self.status = "ready"
-            self.values = {"light 1 1": 145, "channel 1 5": True, "level 1 2": 234}
+            self.values = dict(demo.VALUES)
             self.confirmed.update(self.values)
+
+    def update_devices(self, devices):
+        self.devices = dict(devices)
+        self.linked = {
+            k
+            for item in self.devices.values()
+            if item["enabled"]
+            for k in item["links"].values()
+        }
+
+    def device_ready(self, uid):
+        item = self.devices.get(uid)
+        return bool(
+            self.status == "ready"
+            and item
+            and item["enabled"]
+            and authorized(item, self.points)
+        )
+
+    async def device_control(self, uid, slot, value=None):
+        if (
+            not self.device_ready(uid)
+            or slot in FEEDBACK
+            or (slot == "target") != (value is not None)
+        ):
+            raise HomeAssistantError("Device is unavailable or action is not verified")
+        key = self.devices[uid]["links"].get(slot)
+        if not key:
+            raise HomeAssistantError("Action is not mapped")
+        await self.control(key, value, role="number" if slot == "target" else None)
 
     @callback
     def notify(self):
@@ -93,6 +132,7 @@ class Hub:
 
     def _record(self, key, value, report=True):
         self.last = key
+        self.learner.record(key, key not in self.values or value != self.values[key])
         self.seen[key] = self.seen.get(key, 0) + 1
         self.seen.move_to_end(key)
         if len(self.seen) > 512:
@@ -115,6 +155,7 @@ class Hub:
             async_dispatcher_send(self.hass, f"{self.signal}_{key}")
 
     async def stop(self, event=None):
+        self.download = None
         self.generation += 1
         for task in list(self.readbacks.values()):
             task.cancel()
@@ -126,6 +167,10 @@ class Hub:
 
     def _count(self, frame):
         key = f"0x{frame.opcode:04x}"
+        if frame.opcode not in icsp.HANDLED and (
+            key in self.unsupported or len(self.unsupported) < 32
+        ):
+            self.unsupported[key] = self.unsupported.get(key, 0) + 1
         if key in self.received or len(self.received) < 32:
             self.received[key] = self.received.get(key, 0) + 1
 
@@ -275,14 +320,7 @@ class Hub:
         if level is not None and (type(level) is not int or not 0 <= level <= 255):
             raise HomeAssistantError("Invalid level")
         if self.mode == DEMO:
-            if key == "channel 1 6":
-                level = 0 if self.values["light 1 1"] else 200
-            elif key == "preset 1 4":
-                level = 0
-            self._record("light 1 1", level)
-            self._record("channel 1 5", bool(level))
-            self.last = key
-            self.notify()
+            demo.simulate(self, key, level)
             return
         writer = self.writer
         if self.mode == AMX:

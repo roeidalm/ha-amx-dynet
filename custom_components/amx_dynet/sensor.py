@@ -108,6 +108,9 @@ class Gaps(Local, SensorEntity):
     def extra_state_attributes(self):
         return {
             **coverage(self.hub.points, self.hub.seen),
+            "device_count": len(self.hub.devices),
+            "planned_devices": sum(not d["enabled"] for d in self.hub.devices.values()),
+            "unhandled_icsp_messages": sum(self.hub.unsupported.values()),
             "unmapped_signals": [
                 k for k in reversed(self.hub.seen) if k not in self.hub.points
             ],

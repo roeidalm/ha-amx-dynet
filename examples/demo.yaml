@@ -56,3 +56,32 @@ views:
                 name: חיבור בהדגמה
               - entity: sensor.amx_dynet_demo_last
                 name: אות אחרון
+      - type: grid
+        cards:
+          - type: heading
+            heading: מיזוג ואוורור
+            icon: mdi:air-conditioner
+          - type: tile
+            entity: climate.amx_dynet_demo_de0000000004
+            grid_options:
+              columns: full
+            features:
+              - type: climate-hvac-modes
+              - type: target-temperature
+          - type: tile
+            entity: fan.amx_dynet_demo_de0000000002
+      - type: grid
+        cards:
+          - type: heading
+            heading: סלון
+            icon: mdi:sofa
+          - type: tile
+            entity: cover.amx_dynet_demo_de0000000003
+            features:
+              - type: cover-open-close
+            grid_options:
+              columns: full
+          - type: tile
+            entity: switch.amx_dynet_demo_de0000000001
+          - type: tile
+            entity: media_player.amx_dynet_demo_de0000000005

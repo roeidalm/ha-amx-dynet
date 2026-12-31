@@ -38,11 +38,36 @@ Only upload sanitized files to your own HA. The frontend provides the temporary 
 
 A zero count on **Unmapped signals** applies only to observed signals. Until the first observation the count is unknown. Compare the active iPad screens and popups with the imported controls, recorded skips and diagnostics. Inspect commands without feedback separately. Check a known light, a scene, a dimmer, temperature units and bounds, and each other documented function in the room. Keep the existing panel until the household has verified both action and result. A panel client cannot administer controller firmware, accounts or the installer program.
 
+## Management and composed devices
+
+**Learn from one action** opens a 90-second observation window over one live socket. It retains up to 1,024 signal IDs and change flags and drops the sample on overflow or reconnect. Results rank changes and new values before repeated signals. They establish timing only. Other panels and schedules can produce concurrent feedback. Unhandled ICSP message types have a bounded diagnostic counter. They may be unrelated to automation.
+
+AMX devices link approved operations into five native HA platforms. In a disconnected plan, assign a channel as a button or a level as a bounded number to prepare a proposal. A live device approval also authorizes the selected underlying commands. Removing or disabling a composed device leaves underlying signals in place. **Edit mappings and lock controls → Switch to read-only** demotes all actions and disables every composed device on the entry. Re-enable devices under **Home devices → Edit or enable device**. Rewiring creates a new HA identity. Renaming preserves the identity.
+
+| Platform | Required mappings | Optional mappings |
+| --- | --- | --- |
+| Switch or fan | Distinct on and off buttons | Power indicator |
+| Cover | Open, close, stop | Fully closed indicator |
+| Climate | Cool, off, temperature sensor, whole °C number | Power indicator. Heat also requires heat button and separate power and heating indicators |
+| Media player | On, off | Power indicator, play/pause pair, volume up/down pair |
+
+Where feedback is absent, use explicit actions. No initial command, confirmation of physical success, toggle inference, absolute volume, playback state, movement timing or shade position is synthesized. Climate mode and setpoint are sent separately. Check that the panel implements these actions as discrete momentary presses and a raw degree value before approving. An AMX entry manages mappings and normal panel actions only.
+
+**Match devices by name** looks for recognizable English or Hebrew action suffixes on compatible AMX points within the same room and name. Examples include `Living · Lamp On` and `Living · Lamp Off`. Conflicts, incomplete pairs, already used commands and purely observational addresses cannot create new writable controls. Suggestions are disabled. [rooms.csv](examples/rooms.csv) is a synthetic test fixture. Never approve its addresses against real equipment.
+
+## Backup and recovery
+
+The JSON schema contains format, version, transport mode, logical points and device definitions. Names and rooms are readable in the file. Do not put private information in labels. Network settings, security credentials, panel ID, enabled flags, runtime values, dashboards and controller programs are excluded. Download from the HA admin UI using a temporary [HA signed path](https://developers.home-assistant.io/docs/auth_api/#signed-paths). Keep the link private. A download consumes the ticket. The link expires in two minutes or when another is issued for that entry.
+
+Restore is an explicitly confirmed replacement for one entry of the same transport type. Export a copy first. Limits are 4 MiB, 512 points and 128 devices. Controls are restored as read-only proposals. Recheck every address, number range and device link before approving. A backup of the mappings cannot recover an AMX project or a mobile app license.
+
+The dashboard template groups entities by configured room, then HA area, then a shared fallback. Regenerate while connected after editing mappings. It generates standard HA cards for a user-selected dashboard. No existing dashboard is overwritten by the integration.
+
 ## Verification and limits
 
 - `python3 -B -m unittest discover -s tests` runs standalone protocol, import and packaging tests, including bounds, signed feedback, framing errors, unsupported traffic and safety gates.
 - Compared 768 button push, release and level frames byte-for-byte with a local test harness compiled from the public TPanel C++ serialization cases of makeBuffer and calcChecksum. The digest in test_protocol.py covers the ordered hex output. This verifies those message encodings only. Initial registration and firmware behavior have not been checked against real hardware.
-- `tests/smoke.py` exercised HA 2026.8.3 and 2026.12.2 with local TCP simulators. The first used a network-isolated container, the second a temporary HA configuration with non-loopback connections blocked. Tests include zero application writes in AMX address-only mode, a synthetic handshake, denied unapproved action, offline setup and later connection, real HA form serialization and upload cleanup, CSV and XML import, read-only batch mapping, gap counts, number bounds, bulk approval and lock, recovery after a refused TCP reconnect, mapping persistence across integration reload, rejected session, real HA event filtering, DyNet readback, unloading, demo entities and rendering the live dashboard template. Compared 1,778 DyNet frames with dynalite-devices 0.1.47. The dashboard was validated programmatically, not on the physical tablet.
+- `tests/smoke.py` exercised HA 2026.8.3 and 2026.12.2 with local TCP simulators. The first used a network-isolated container, the second a temporary HA configuration with non-loopback connections blocked. Tests include zero application writes in AMX address-only mode, a synthetic handshake, denied unapproved action, five native demo platforms, offline setup and later connection, feedback sampling, synthetic name matching, composing a real HA switch with simulated feedback, restoring with control disabled, real HA form serialization and upload cleanup, CSV and XML import, read-only batch mapping, gap counts, number bounds, bulk approval and lock, recovery after a refused TCP reconnect, mapping persistence across integration reload, rejected session, real HA event filtering, DyNet readback, unloading, demo entities and rendering the live dashboard template. Compared 1,778 DyNet frames with dynalite-devices 0.1.47. The dashboard was validated programmatically, not on the physical tablet.
 - Static analysis of public tpanel_2.0.2-1_amd64.deb, no installation or execution of the shipped app. The symbol table for ELF build ID `5526cdecdf63756c91c1e868926719106e830858` contains TAmxNet and TPageManager symbols. This analysis covers the reference software only.
 
 [AMX NI-X100 hardware reference](https://adn.harmanpro.com/site_elements/resources/15025_1535127745/NI-X100.HardwareReferenceGuide_original.pdf#page=28) · [NetLinx security settings](https://adn.harmanpro.com/site_elements/resources/15023_1535127569/NetLinxControllers.WebConsole-ProgrammingGuide.FMv3_original.pdf) · [TPanel guide](https://github.com/TheLord45/tpanel/tree/main/documentation)

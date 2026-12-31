@@ -7,6 +7,28 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from struct import Struct, pack, unpack_from
 
+HANDLED = {
+    2,
+    6,
+    7,
+    10,
+    0x10,
+    0x11,
+    0x12,
+    0x13,
+    0x14,
+    0x15,
+    0x17,
+    0x18,
+    0x19,
+    0x86,
+    0x87,
+    0x88,
+    0x89,
+    0x8A,
+    0x97,
+    0x501,
+}
 HEADER = Struct(">BHBB6HBHH")
 PORTS, CHANNELS, LEVELS = 21, 3957, 13
 TYPES = {0x10: "B", 0x11: "b", 0x20: "H", 0x21: "h", 0x40: "I", 0x41: "i"}
@@ -107,7 +129,7 @@ class Panel:
                 f"HA-{self.device}".encode(),
                 0x290 + bool(index),
             )
-            payload = prefix + b"v0.2.0\0" + name + b"\0Home Assistant\0" + self.addr
+            payload = prefix + b"v0.3.0\0" + name + b"\0Home Assistant\0" + self.addr
             result.append(self._out(0x97, 0, payload, 2 if index else 18))
         return result
 

@@ -8,6 +8,9 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from . import batch
+from .backup import MAX_DEVICES
+from .devices import authorized, validate_device
+from .management import Management, activated, valid_label
 from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN, TYPES, WRITES, normalize, readonly
 
 NETWORKS = [IPv4Network(i) for i in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
@@ -130,7 +133,8 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         return Options()
 
 
-class Options(config_entries.OptionsFlow):
+class Options(Management, config_entries.OptionsFlow):
+    multiple = staticmethod(many)
     selected = None
 
     @property
@@ -146,7 +150,20 @@ class Options(config_entries.OptionsFlow):
             return self.async_abort(reason="changed")
         if len(changes.get("points", {})) > batch.MAX_POINTS:
             return self.async_abort(reason="limit")
-        return self.async_create_entry(data={**self.config_entry.options, **changes})
+        points = changes.get("points", self.points)
+        devices = dict(changes.get("devices", self.devices))
+        if len(devices) > MAX_DEVICES:
+            return self.async_abort(reason="device_limit")
+        for uid, device in devices.items():
+            try:
+                validate_device(device, points)
+            except ValueError:
+                return self.async_abort(reason="in_use")
+            if device["enabled"] and not authorized(device, points):
+                devices[uid] = {**device, "enabled": False}
+        return self.async_create_entry(
+            data={**self.config_entry.options, **changes, "devices": devices}
+        )
 
     @property
     def seen(self):
@@ -164,17 +181,20 @@ class Options(config_entries.OptionsFlow):
         if self.mode in (DEMO, LISTEN):
             return self.async_abort(reason="no_options")
         self.initial = (self.config_entry.data, self.config_entry.options)
-        items = ["select", "upload"]
+        items = ["select"]
+        if self.can_map:
+            items.insert(0, "learn")
+        if self.mode == AMX:
+            items.append("devices")
         if self.can_map and self.seen.keys() - self.points.keys():
             items.append("observe")
         if self.can_map and any("proposal" in v for v in self.points.values()):
             items.append("enable")
+        items.append("files")
+        if self.points:
+            items.append("tools")
         if self.mode == AMX:
             items.append("panel" if "host" in self.config_entry.data else "connect")
-        if self.points:
-            items.append("remove")
-        if any(v["type"] in WRITES for v in self.points.values()):
-            items.append("lock")
         return self.async_show_menu(step_id="init", menu_options=items)
 
     async def async_step_connect(self, user_input=None):
@@ -276,10 +296,7 @@ class Options(config_entries.OptionsFlow):
             ):
                 errors["approve"] = "approve"
             else:
-                changes = {
-                    k: {"name": pending[k]["name"], **pending[k]["proposal"]}
-                    for k in selected
-                }
+                changes = {k: activated(pending[k]) for k in selected}
                 return self.save(points={**self.points, **changes})
         return self.async_show_form(
             step_id="enable",
@@ -304,6 +321,9 @@ class Options(config_entries.OptionsFlow):
                     self.seen.clear()
                     return self.save(
                         panel=number,
+                        devices={}
+                        if self.config_entry.options.get("panel")
+                        else self.devices,
                         points={}
                         if self.config_entry.options.get("panel")
                         else self.points,
@@ -359,7 +379,7 @@ class Options(config_entries.OptionsFlow):
         if user_input is not None:
             role = user_input.get("role", types[0])
             name = user_input["name"].strip()
-            if role not in types or not 1 <= len(name) <= 75:
+            if role not in types or not valid_label(name, 75):
                 errors["base"] = "invalid_item"
             elif role in WRITES and self.can_map and not user_input.get("approve"):
                 errors["approve"] = "approve"
@@ -368,6 +388,8 @@ class Options(config_entries.OptionsFlow):
                 return await self.async_step_limits()
             else:
                 item = {"name": name, "type": role}
+                if current.get("room"):
+                    item["room"] = current["room"]
                 if role == current.get("type") and "proposal" in current:
                     item["proposal"] = current["proposal"]
                 return self.save(
@@ -409,6 +431,8 @@ class Options(config_entries.OptionsFlow):
                     "min": int(low),
                     "max": int(high),
                 }
+                if room := self.points.get(key, {}).get("room"):
+                    item["room"] = room
                 return self.save(
                     points={
                         **self.points,
@@ -449,5 +473,10 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_lock(self, user_input=None):
         if user_input is not None:
-            return self.save(points={k: readonly(k, v) for k, v in self.points.items()})
+            return self.save(
+                points={k: readonly(k, v) for k, v in self.points.items()},
+                devices={
+                    uid: {**d, "enabled": False} for uid, d in self.devices.items()
+                },
+            )
         return self.async_show_form(step_id="lock", data_schema=vol.Schema({}))

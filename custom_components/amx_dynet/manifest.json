@@ -1,7 +1,7 @@
 {
   "domain": "amx_dynet",
   "name": "AMX & DyNet Local",
-  "after_dependencies": ["file_upload"],
+  "after_dependencies": ["file_upload", "http"],
   "codeowners": ["@roeidalm"],
   "config_flow": true,
   "documentation": "https://github.com/roeidalm/ha-amx-dynet",
@@ -9,5 +9,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/roeidalm/ha-amx-dynet/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

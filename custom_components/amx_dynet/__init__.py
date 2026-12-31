@@ -5,6 +5,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import AMX, DOMAIN, DYNET, PLATFORMS, roles
 from .hub import Hub
+from .transfer import register
 
 PLATFORM_NAMES = [
     Platform.SENSOR,
@@ -12,6 +13,11 @@ PLATFORM_NAMES = [
     Platform.BUTTON,
     Platform.LIGHT,
     Platform.NUMBER,
+    Platform.SWITCH,
+    Platform.FAN,
+    Platform.COVER,
+    Platform.CLIMATE,
+    Platform.MEDIA_PLAYER,
 ]
 
 
@@ -26,6 +32,7 @@ def _clean(hass, entry, hub):
         f"{entry.entry_id}_last",
         f"{entry.entry_id}_gaps",
     }
+    keep.update(f"{entry.entry_id}_device_{uid}" for uid in hub.devices)
     for row in er.async_entries_for_config_entry(registry, entry.entry_id):
         if row.platform == DOMAIN and row.unique_id not in keep:
             registry.async_remove(row.entity_id)
@@ -40,6 +47,8 @@ async def _updated(hass, entry):
         return
     before = hub.points
     hub.points = dict(entry.options.get("points", {}))
+    old_devices = hub.devices
+    hub.update_devices(entry.options.get("devices", {}))
     hub.generation += 1
     for task in list(hub.readbacks.values()):
         task.cancel()
@@ -52,12 +61,17 @@ async def _updated(hass, entry):
                 continue
             factory, add = hub.builders[PLATFORMS[role]]
             groups.setdefault(add, []).append(factory(hub, key, role, item["name"]))
+    for uid, device in hub.devices.items():
+        if uid not in old_devices:
+            factory, add = hub.device_builders[device["kind"]]
+            groups.setdefault(add, []).append(factory(hub, uid))
     for add, entities in groups.items():
         add(entities)
     hub.notify()
 
 
 async def async_setup_entry(hass, entry):
+    register(hass)
     hub = entry.runtime_data = Hub(hass, entry)
     _clean(hass, entry, hub)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORM_NAMES)

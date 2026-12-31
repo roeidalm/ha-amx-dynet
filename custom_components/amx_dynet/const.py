@@ -72,5 +72,6 @@ def readonly(key, item):
     return {
         "type": READ_AS[key.split()[0]],
         "name": item["name"],
+        **({"room": item["room"]} if item.get("room") else {}),
         "proposal": {k: v for k, v in item.items() if k in ("type", "min", "max")},
     }

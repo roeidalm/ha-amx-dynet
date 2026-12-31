@@ -49,17 +49,18 @@
         "menu_options": {
           "select": "Manage mappings and check gaps",
           "panel": "Panel number",
-          "remove": "Remove mapping",
-          "lock": "Switch to read-only",
-          "upload": "Import from a file",
           "observe": "Add observed signals",
           "enable": "Enable reviewed controls",
-          "connect": "Connect this plan to a controller"
+          "connect": "Connect this plan to a controller",
+          "devices": "Home devices",
+          "tools": "Edit mappings and lock controls",
+          "files": "Import, backup and restore",
+          "learn": "Learn from one action"
         }
       },
       "panel": {
         "title": "Panel number reserved for HA",
-        "description": "Only use a dedicated ID assigned to HA for plain ICSP without authentication or encryption. The first assignment keeps your plan. Changing or clearing an existing assignment clears all mappings.",
+        "description": "Only use a dedicated ID assigned to HA for plain ICSP without authentication or encryption. The first assignment keeps your plan. Changing or clearing an existing assignment clears all mappings and devices.",
         "data": {
           "panel": "Panel number reserved for HA"
         }
@@ -134,6 +135,146 @@
           "signals": "Controls to enable",
           "approve": "I verified the selected addresses and ranges and approve these controls"
         }
+      },
+      "files": {
+        "title": "Import, backup and restore",
+        "menu_options": {
+          "upload": "Import from a file",
+          "export": "Download backup",
+          "restore": "Restore backup"
+        }
+      },
+      "tools": {
+        "title": "Edit mappings and lock controls",
+        "menu_options": {
+          "duplicate": "Duplicate a mapping",
+          "room": "Assign to a room",
+          "remove": "Remove mapping",
+          "lock": "Switch to read-only"
+        }
+      },
+      "devices": {
+        "title": "Home devices",
+        "menu_options": {
+          "add_device": "Add device",
+          "edit_device": "Edit or enable device",
+          "clone_device": "Duplicate device",
+          "delete_device": "Remove device",
+          "suggest": "Match devices by name"
+        }
+      },
+      "export": {
+        "title": "Mapping backup",
+        "description": "[Download JSON file]({url})\n\nThe link works once for two minutes. Includes {count} mappings and {devices} devices. Names and rooms are plain text. Connection settings and authorizations are excluded."
+      },
+      "copy": {
+        "title": "Copy backup",
+        "description": "Copy to a local JSON file. Includes names and rooms.",
+        "data": {
+          "json": "Backup"
+        }
+      },
+      "restore": {
+        "title": "Restore mappings",
+        "description": "Choose a JSON backup from the same connection type. Review the counts before replacing the existing plan.",
+        "data": {
+          "file": "Backup file"
+        }
+      },
+      "replace": {
+        "title": "Replace the existing mappings?",
+        "description": "Current plan has {old} mappings and {previous} devices. Restoring will replace these with {new} mappings and {devices} devices. Connection settings stay unchanged. Controls will require fresh approval.",
+        "data": {
+          "confirm": "Replace all mappings and devices on this entry"
+        }
+      },
+      "learn": {
+        "title": "Perform one action now",
+        "description": "Use one known switch or iPad control. Wait for the result and continue within 90 seconds. Only signals received since opening this screen will be listed."
+      },
+      "detected": {
+        "title": "Received {count} signals",
+        "description": "Δ means new or changed. = means repeated. Select a known signal. Unrelated feedback may arrive at the same time.",
+        "data": {
+          "signal": "Feedback"
+        }
+      },
+      "duplicate": {
+        "title": "Duplicate a mapping",
+        "description": "Use an unused address of the same type. A copied action needs separate approval.",
+        "data": {
+          "signal": "Source",
+          "target": "New address",
+          "name": "New name"
+        }
+      },
+      "room": {
+        "title": "Group signals in a room",
+        "description": "The dashboard template uses the room name. Leave blank to clear it.",
+        "data": {
+          "room": "Room",
+          "signals": "Mappings"
+        }
+      },
+      "edit_device": {
+        "title": "Edit or enable device",
+        "description": "✓ Enabled · ○ Planned",
+        "data": {
+          "device": "Device"
+        }
+      },
+      "delete_device": {
+        "title": "Remove device",
+        "description": "Removes this device and retains the separate signals.",
+        "data": {
+          "device": "Device"
+        }
+      },
+      "clone_device": {
+        "title": "Duplicate device",
+        "description": "✓ Enabled · ○ Planned",
+        "data": {
+          "device": "Device"
+        }
+      },
+      "device_name": {
+        "title": "Device details",
+        "description": "Choose the matching signals next. Prepare a separate button mapping for each command first.",
+        "data": {
+          "kind": "Type",
+          "name": "Name",
+          "room": "Room"
+        }
+      },
+      "wire": {
+        "title": "Choose actions and feedback",
+        "description": "Use distinct buttons. Without feedback the state stays unknown. Complete optional pairs together. Changing links creates a new entity. Saving without approval leaves the device disabled.",
+        "data": {
+          "on": "On",
+          "off": "Off",
+          "state": "Power feedback",
+          "open": "Open",
+          "close": "Close",
+          "stop": "Stop",
+          "closed": "Fully closed feedback",
+          "cool": "Cool",
+          "heat": "Heat",
+          "heating": "Heating mode feedback",
+          "current": "Current temperature",
+          "target": "Whole degree Celsius target",
+          "play": "Play",
+          "pause": "Pause",
+          "volume_up": "Volume up",
+          "volume_down": "Volume down",
+          "approve": "I verified the device and approve its selected commands individually as well"
+        }
+      },
+      "suggest": {
+        "title": "Match devices by name",
+        "description": "Found {count} suggestions from matching names. Add selected drafts, then use Edit or enable device to verify each link before activation.",
+        "data": {
+          "devices": "Suggested devices"
+        }
       }
     },
     "abort": {
@@ -141,7 +282,14 @@
       "unchanged": "Nothing changed.",
       "already_configured": "Already configured.",
       "limit": "Up to 512 addresses per entry. Reduce the file size or remove old mappings.",
-      "changed": "Settings changed. Reopen this screen."
+      "changed": "Settings changed. Reopen this screen.",
+      "export_done": "Backup screen closed.",
+      "check_labels": "Unable to back up. Check mapping labels for addresses or sensitive text.",
+      "not_ready": "Learning requires a live connection receiving feedback.",
+      "device_limit": "Up to 128 devices per entry.",
+      "in_use": "A device uses this mapping. Reassign its link or remove the device first.",
+      "need_buttons": "Map at least {count} distinct buttons first, manually or by import. Pending controls also work.",
+      "need_temperature": "Add a temperature sensor and a bounded whole-degree Celsius number for the target."
     },
     "error": {
       "invalid_item": "Choose a type and a name of 1 to 75 characters.",
@@ -150,7 +298,13 @@
       "invalid_signal": "Choose a listed signal or check the address format in the README.",
       "invalid_host": "Check the host. Direct connections use a private IPv4 address with an optional :port.",
       "invalid_range": "Use a minimum below the maximum, both between 0 and 255.",
-      "invalid_profile": "No usable mappings. Check the format, size, UTF-8 encoding and addresses against the example in the guide."
+      "invalid_profile": "No usable mappings. Check the format, size, UTF-8 encoding and addresses against the example in the guide.",
+      "invalid_backup": "Check for a valid, nonempty backup of this connection type.",
+      "expired": "The connection changed or the learning window expired. Try again now.",
+      "no_signal": "No supported feedback arrived. Try again or use manual mapping.",
+      "invalid_room": "Select signals and use up to 50 characters for the room.",
+      "invalid_target": "Use an unused address of the same type.",
+      "wiring": "Use distinct commands. Pair play and pause, and volume up and down. Heat requires separate power and heating indicators."
     }
   },
   "selector": {
@@ -164,6 +318,15 @@
         "dimmer": "Dimmer from 0 to 255",
         "number": "Number with verified limits",
         "counter": "Preset message count"
+      }
+    },
+    "kind": {
+      "options": {
+        "switch": "Switch",
+        "fan": "Fan",
+        "cover": "Cover",
+        "climate": "Air conditioner",
+        "media_player": "Media player"
       }
     }
   },

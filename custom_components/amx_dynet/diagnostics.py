@@ -16,6 +16,9 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "unmapped_signals": sorted(hub.seen.keys() - hub.points.keys()),
         "received_message_counts": dict(hub.received),
         "observed": dict(hub.seen),
+        "unhandled_icsp_counts": dict(hub.unsupported),
+        "device_count": len(hub.devices),
+        "planned_devices": sum(not d["enabled"] for d in hub.devices.values()),
         "last": hub.last,
         "capabilities_sent": hub.capabilities_sent,
     }

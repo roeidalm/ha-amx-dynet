@@ -1,19 +1,73 @@
-{# Paste into Home Assistant Developer Tools > Template to generate a native dashboard for active, non-demo entries. #}
-{% set ns = namespace(tiles=[], health=[]) -%}
+{# Paste into Home Assistant Developer Tools > Template. Regenerate after changing mappings. #}
+{% set ns = namespace(rows=[], sections=[]) -%}
+{% set details = dict(action='more-info') -%}
 {% for id in integration_entities('amx_dynet') | sort if states[id] is not none -%}
-  {% set entry = config_entry_id(id) -%}
-  {% if entry and state_attr(id,'mode') != 'demo' -%}
+  {% if config_entry_id(id) and state_attr(id, 'mode') != 'demo' -%}
+    {% set domain = id.split('.')[0] -%}
+    {% set room = (state_attr(id, 'amx_room') or '') | trim or area_name(id) or 'כללי' -%}
+    {% set group = 0 -%}
+    {% if domain == 'sensor' and (state_attr(id, 'observed') is not none or state_attr(id, 'unmapped_signals') is not none or state_attr(id, 'device_class') == 'enum') -%}
+      {% set group = 1 -%}
+      {% set room = 'מצב המערכת' -%}
+    {% elif state_attr(id, 'amx_linked') -%}
+      {% set group = 2 -%}
+      {% set room = 'בקרה מתקדמת · ' ~ room -%}
+    {% endif -%}
+
     {% set tile = dict(type='tile', entity=id) -%}
-    {% if id.startswith('light.') -%}
-      {% set tile = dict(tile, features=[dict(type='light-brightness')]) -%}
-    {% elif id.startswith('button.') -%}
-      {% set tile = dict(tile, tap_action=dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=dict(text='להפעיל את הפעולה?'))) -%}
+    {% set flags = state_attr(id, 'supported_features') | int(0) -%}
+    {% set features = [] -%}
+    {% if domain == 'button' -%}
+      {% set press = dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=true) -%}
+      {% set tile = dict(tile, tap_action=press, icon_tap_action=press) -%}
+    {% elif domain == 'light' -%}
+      {% set features = [dict(type='light-brightness')] -%}
+    {% elif domain == 'switch' -%}
+      {% set features = [dict(type='toggle')] -%}
+    {% elif domain == 'fan' -%}
+      {# Only on/off is mapped for a fan. The tile icon toggles it. #}
+      {% set tile = dict(tile, icon_tap_action=dict(action='toggle')) -%}
+    {% elif domain == 'cover' -%}
+      {% set tile = dict(tile, icon_tap_action=details) -%}
+      {% set features = [dict(type='cover-open-close')] -%}
+    {% elif domain == 'climate' -%}
+      {% set tile = dict(tile, icon_tap_action=details) -%}
+      {% set features = [dict(type='climate-hvac-modes')] -%}
+      {% if flags | bitwise_and(1) -%}
+        {% set features = features + [dict(type='target-temperature')] -%}
+      {% endif -%}
+    {% elif domain == 'media_player' -%}
+      {% set tile = dict(tile, icon_tap_action=dict(action='toggle')) -%}
+      {# Only render mapped PLAY + PAUSE and VOLUME_STEP. No mute, seek or volume slider. #}
+      {% set controls = [] -%}
+      {% if flags | bitwise_and(16385) == 16385 -%}
+        {% set controls = ['media_play', 'media_pause'] -%}
+      {% endif -%}
+      {% if flags | bitwise_and(1024) -%}
+        {% set controls = controls + ['volume_down', 'volume_up'] -%}
+      {% endif -%}
+      {% if controls -%}
+        {% set features = [dict(type='media-player-playback', controls=controls)] -%}
+      {% endif -%}
     {% endif -%}
-    {% if id.startswith('sensor.') and (state_attr(id,'observed') is not none or state_attr(id,'unmapped_signals') is not none or state_attr(id,'device_class') == 'enum') -%}
-      {% set ns.health = ns.health + [tile] -%}
-    {% else -%}
-      {% set ns.tiles = ns.tiles + [tile] -%}
+    {% if features -%}
+      {% set tile = dict(tile, features=features, grid_options=dict(columns='full')) -%}
     {% endif -%}
+    {% set ns.rows = ns.rows + [dict(group=group, room=room, tile=tile)] -%}
   {% endif -%}
 {% endfor -%}
-{{ dict(title='הבית החכם',views=[dict(title='הבית',path='home',type='sections',max_columns=2,sections=[dict(type='grid',cards=ns.tiles),dict(type='grid',cards=ns.health)])]) | to_json(pretty_print=True,ensure_ascii=False) }}
+
+{% for group, rows in ns.rows | groupby('group') -%}
+  {% for room, items in rows | groupby('room', case_sensitive=true) -%}
+    {% for cards in items | map(attribute='tile') | batch(10) -%}
+      {% set title = room if loop.first else room ~ ' · ' ~ loop.index -%}
+      {% set heading = dict(type='heading', heading=title) -%}
+      {% set ns.sections = ns.sections + [dict(type='grid', cards=[heading] + cards)] -%}
+    {% endfor -%}
+  {% endfor -%}
+{% endfor -%}
+{% if not ns.sections -%}
+  {% set help = dict(type='markdown', content='אין עדיין ישויות מחוץ להדגמה. לאחר הוספת חיבור ומיפוי המכשירים יש להריץ את התבנית שוב.') -%}
+  {% set ns.sections = [dict(type='grid', cards=[help])] -%}
+{% endif -%}
+{{ dict(title='הבית החכם', views=[dict(title='הבית', path='home', type='sections', max_columns=2, sections=ns.sections)]) | to_json(ensure_ascii=false) }}

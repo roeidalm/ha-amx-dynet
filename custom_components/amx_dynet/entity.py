@@ -21,6 +21,7 @@ class Local(Entity):
 
     def __init__(self, hub, key, role, name):
         self.hub = hub
+        self._attr_extra_state_attributes = {}
         if hub.mode == DEMO:
             self._attr_extra_state_attributes = {"mode": DEMO}
         self.key = key
@@ -37,6 +38,17 @@ class Local(Entity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, hub.entry.entry_id)}, name=hub.entry.title
         )
+
+    @property
+    def extra_state_attributes(self):
+        if self.role not in PLATFORMS:
+            return self._attr_extra_state_attributes
+        point = self.hub.points.get(self.key, {})
+        return {
+            **(self._attr_extra_state_attributes or {}),
+            "amx_room": point.get("room", ""),
+            "amx_linked": self.key in self.hub.linked,
+        }
 
     @property
     def name(self):

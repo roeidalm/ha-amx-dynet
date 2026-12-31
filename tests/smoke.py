@@ -89,6 +89,18 @@ async def run(hass):
 
     async def options(entry, step, *inputs):
         menu = await manager.options.async_init(entry.entry_id)
+        if step not in menu["menu_options"]:
+            parent = (
+                "files"
+                if step in ("upload", "export", "restore")
+                else "devices"
+                if step.endswith("_device") or step == "suggest"
+                else "tools"
+            )
+            assert parent in menu["menu_options"], menu
+            menu = await manager.options.async_configure(
+                menu["flow_id"], {"next_step_id": parent}
+            )
         assert step in menu["menu_options"], menu
         form = await manager.options.async_configure(
             menu["flow_id"], {"next_step_id": step}
@@ -135,6 +147,32 @@ async def run(hass):
         raise AssertionError((entity, state, value))
 
     demo = await setup("demo")
+    for kind, index in (("switch", 1), ("fan", 2), ("media_player", 5)):
+        eid = f"{kind}.amx_dynet_demo_de000000000{index}"
+        await invoke(eid, "turn_on")
+        await wait_state(eid, "on")
+        if kind == "media_player":
+            for command in ("media_play", "media_pause", "volume_up", "volume_down"):
+                await invoke(eid, command)
+        await invoke(eid, "turn_off")
+        await wait_state(eid, "off")
+    cover = "cover.amx_dynet_demo_de0000000003"
+    await invoke(cover, "open_cover")
+    await wait_state(cover, "open")
+    await invoke(cover, "stop_cover")
+    await invoke(cover, "close_cover")
+    await wait_state(cover, "closed")
+    climate = "climate.amx_dynet_demo_de0000000004"
+    await invoke(climate, "set_hvac_mode", hvac_mode="heat")
+    await wait_state(climate, "heat")
+    await invoke(climate, "set_temperature", temperature=24)
+    attrs = hass.states.get(climate).attributes
+    assert attrs["temperature"] == 24 and attrs["current_temperature"] == 23.4, attrs
+    await invoke(climate, "set_hvac_mode", hvac_mode="cool")
+    await wait_state(climate, "cool")
+    await invoke(climate, "turn_off")
+    await wait_state(climate, "off")
+    print("Five native HA platforms including climate and media services OK")
     await invoke("light.amx_dynet_demo_light_1_1", "turn_on", brightness=40)
     await invoke("button.amx_dynet_demo_preset_1_4", "press")
     await wait_state("light.amx_dynet_demo_light_1_1", "off")
@@ -389,6 +427,116 @@ async def run(hass):
             await options(amx, "lock", {})
             await quiet(r)
             assert hass.states.get("button.amx_dynet_amx_channel_1_61") is None
+            await options(
+                amx,
+                "duplicate",
+                {"signal": "channel 1 61", "target": "channel 1 62", "name": "Off"},
+            )
+            await options(
+                amx,
+                "room",
+                {"room": "מטבח", "signals": ["channel 1 61", "channel 1 62"]},
+            )
+            learn = await manager.options.async_init(amx.entry_id)
+            fid = learn["flow_id"]
+            await manager.options.async_configure(fid, {"next_step_id": "learn"})
+            retry = await manager.options.async_configure(fid, {})
+            assert retry["errors"].get("base") == "no_signal"
+            state_addr = pack(">4H", 11007, 1, 7, 63)
+            w.write(master(7, state_addr) + master(6, state_addr))
+            await wait_state("sensor.amx_dynet_amx_last", "channel 1 63")
+            form = await manager.options.async_configure(fid, {})
+            assert (
+                form["step_id"] == "detected"
+                and form["description_placeholders"]["count"] == "1"
+            ), form
+            await manager.options.async_configure(fid, {"signal": "channel 1 63"})
+            await manager.options.async_configure(
+                fid, {"name": "Power", "role": "indicator", "approve": False}
+            )
+            await hass.async_block_till_done()
+            await quiet(r)
+            device_info = {"name": "Lamp", "room": "מטבח"}
+            links = {
+                "on": "channel 1 61",
+                "off": "channel 1 62",
+                "state": "channel 1 63",
+            }
+            await options(
+                amx,
+                "add_device",
+                {"kind": "switch", **device_info},
+                {**links, "approve": True},
+            )
+            uid = next(iter(amx.runtime_data.devices))
+            switch = f"switch.amx_dynet_amx_{uid}"
+            await wait_state(switch, "on")
+            assert "מטבח" in template.async_render(parse_result=False)
+            assert hass.states.get(switch).attributes["amx_room"] == "מטבח"
+            assert amx.runtime_data.points["channel 1 62"]["room"] == "מטבח"
+            await quiet(r)
+            await invoke(switch, "turn_off")
+            for op in (0x84, 0x85):
+                assert await receive(r) == (op, pack(">4H", 11007, 1, 7, 62))
+            assert hass.states.get(switch).state == "on"
+            w.write(master(7, state_addr))
+            await wait_state(switch, "off")
+            await options(
+                amx,
+                "clone_device",
+                {"device": uid},
+                {"name": "Test copy", "room": "Room 2"},
+                {**links, "approve": False},
+            )
+            copy = next(k for k in amx.runtime_data.devices if k != uid)
+            assert not amx.runtime_data.devices[copy]["enabled"]
+            await options(amx, "delete_device", {"device": copy})
+            assert len(amx.runtime_data.devices) == 1
+            from custom_components.amx_dynet.backup import dump_backup
+
+            raw = dump_backup("amx", amx.runtime_data.points, amx.runtime_data.devices)
+            assert "מטבח" in raw.decode() and "192.168." not in raw.decode()
+            base = Path(hass.config.config_dir) / "restore"
+            file_id = uuid4().hex
+            data = file_upload.FileUploadData(base, {file_id: "home.json"})
+            hass.data["file_upload"] = data
+            (base / file_id).mkdir(parents=True)
+            (base / file_id / "home.json").write_bytes(raw)
+            await options(amx, "restore", {"file": file_id}, {"confirm": True})
+            assert not (base / file_id).exists()
+            await wait_state(switch, "unavailable")
+            assert not amx.runtime_data.devices[uid]["enabled"]
+            assert not hass.states.get("button.amx_dynet_amx_channel_1_61")
+            await quiet(r)
+            await options(
+                amx,
+                "edit_device",
+                {"device": uid},
+                device_info,
+                {**links, "approve": True},
+            )
+            await wait_state(switch, "off")
+            await options(amx, "lock", {})
+            await wait_state(switch, "unavailable")
+            try:
+                await amx.runtime_data.device_control(uid, "on")
+            except HomeAssistantError:
+                pass
+            else:
+                raise AssertionError("locked switch")
+            await quiet(r)
+            print(
+                "Feedback learning, room grouping, compose, live control, duplicate, read-only restore, re-enable and lock OK"
+            )
+            # Test the bundled whole-room example against a separate offline plan.
+            plan = await setup("amx")
+            await upload(plan, examples / "rooms.csv", [])
+            await options(plan, "suggest", {"devices": [str(i) for i in range(5)]})
+            assert len(plan.runtime_data.devices) == 5
+            for device in plan.runtime_data.devices.values():
+                assert device["room"] == "סלון" and not device["enabled"]
+            assert await manager.async_unload(plan.entry_id)
+            print("Five Hebrew name-based device suggestions staged offline OK")
             w.write(master(2, b""))
             assert await r.read() == b""
             w.close()
@@ -441,7 +589,11 @@ async def main():
         loader.async_setup(hass)
         hass.config.skip_pip = True
         assert await bootstrap.async_from_config_dict(
-            {"homeassistant": {"time_zone": "UTC"}}, hass
+            {
+                "homeassistant": {"time_zone": "UTC"},
+                "http": {"server_host": "127.0.0.1", "server_port": 18293},
+            },
+            hass,
         )
         await hass.async_start()
         try:

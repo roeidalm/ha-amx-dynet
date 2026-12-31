@@ -6,13 +6,15 @@ Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.2.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.3.0.zip` into your HA configuration folder.
 
-For bulk setup, open **Configure → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv) or TPanel XML pages. Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
+For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv) or TPanel XML pages. Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
+
+**Try it without hardware.** Use the offline demo to operate virtual devices. To test the actual setup flow, create an empty AMX plan, import [rooms.csv](examples/rooms.csv) and choose **Home devices → Match devices by name**. The 20 synthetic addresses form five disabled devices. Delete this test plan before connecting to a real installation. Export and restore are under **Import, backup and restore**. Restoring replaces the mappings in the selected entry and requires fresh approval.
 
 ## התקנה ובדיקה בעברית
 
-רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.2.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
+רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.3.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -29,17 +31,39 @@ For bulk setup, open **Configure → Import from a file**. Use a [UTF-8 CSV](exa
 
 **לא ברור מה קרה?** בתפריט של רשומת האינטגרציה הורידו אבחון. קוד הרכיב מחזיר מוני הודעות ומזהי אותות ללא כתובות IP, מזהי פאנל, תוכן הודעות או סיסמאות. לפני שיתוף קובץ בדקו גם את נתוני הסביבה ש־HA עצמו מוסיף.
 
+## בדיקה בלי בקר
+
+- **להפעלת מכשירים מדומים** בחרו הדגמה בלי חומרה. במכשיר ההדגמה תמצאו מתג, מאוורר, תריס, מזגן ונגן מדיה. אפשר להשתמש גם ב[דשבורד ההדגמה](examples/demo.yaml).
+- **לניסוי בתהליך הניהול** בחרו AMX עם שני שדות ריקים. פתחו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ ובחרו את [קובץ הסלון לדוגמה](examples/rooms.csv). הוסיפו את 20 המיפויים. בחרו מכשירי הבית ← זיהוי מכשירים לפי שמות וסמנו את המכשירים שתרצו להכין. יופיעו חמש הצעות במצב טיוטה. **מחקו את רשומת הניסוי אחרי התרגול. אין לחבר אותה לבקר אמיתי.**
+
 ## הכנה מראש ובדיקת חוסרים
 
 1. **בלי גישה לרשת הבית** בחרו בקר AMX והשאירו את שני השדות ריקים. תיווצר רשומה להכנה בלבד בלי לפתוח חיבור. אפשר להכין תוכנית אחת כזאת בכל פעם.
-2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
+2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
 3. **בתצוגה המקדימה** פתחו את הרשימה כדי לבדוק את השמות. סמנו רק מה להשמיט. שמירה מוסיפה חיישנים בלבד ומשאירה כתובות קיימות ללא שינוי. גם דוח שהתקבל בהצלחה עשוי להכיל חלקים שהקורא לא מכיר.
 4. **בבית** בחרו חיבור התוכנית לבקר והזינו כתובת. לאחר הבדיקה הראשונית הוסיפו רק מספר פאנל ייעודי שהוקצה בתוכנית ורק אם החיבור תואם. בהקצאה הראשונה נשמרת ההכנה. שינוי או הסרה של מספר שכבר הוגדר מוחקים את המיפויים.
 5. **בלי קובץ** הפעילו מהאייפד או מהקיר פעולה מוכרת. אם התקבל משוב, בחרו הוספת כל המשובים שזוהו. ייווצרו חיישנים לפי כתובת. אם תשיגו קובץ בהמשך, הסירו קודם כתובות חלקיות שרוצים להחליף. הייבוא אינו דורס עריכות.
 6. **לבדיקת חוסרים** פתחו ניהול פעולות ובדיקת חוסרים. הסימן ＋ מציין משוב ללא מיפוי, ×0 מציין כתובת שאינה ברשימת המשובים האחרונים, ○ מציין הצעה שממתינה לאישור ו־✓ מציין שליטה פעילה. החיישן ״אותות ללא מיפוי״ סופר רק את ההפרש בין המשובים האחרונים למיפוי. אפס אינו מעיד שכל הבית נתמך. הרשימה מוגבלת ל־512 כתובות ונמחקת בהפעלה מחדש של HA. המיפויים נשמרים.
-7. **להפעלת שליטה** בחרו אישור פעולות שהוכנו. סמנו יחד רק פעולות שווידאתם את משמעותן. השמירה עצמה לא שולחת פקודת הפעלה. בחרו מעבר לקריאה בלבד כדי לבטל את כל הרשאות השליטה ברשומה ולשמור את ההצעות.
+7. **להפעלת שליטה** בחרו אישור פעולות שהוכנו. סמנו יחד רק פעולות שווידאתם את משמעותן. השמירה עצמה לא שולחת פקודת הפעלה. בחרו עריכת מיפויים ונעילת שליטה ← מעבר לקריאה בלבד כדי לבטל את כל הרשאות השליטה ברשומה ולשמור את ההצעות.
 
 אם נדרשת הזדהות או הצפנה, השאירו את ההגנות ואת הפאנל הפעיל במקומם. [פירוט על הגדרות ICSP ואפשרויות חיבור](TECHNICAL.md#protected-controllers).
+
+## ניהול מכשירים וחדרים
+
+- **לימוד פעולה מהבית** בחיבור פעיל פתחו את האשף. הפעילו כפתור מוכר פעם אחת והמשיכו תוך 90 שניות. ערכים חדשים ומשתנים מופיעים לפני דיווחים חוזרים. האשף מקבל רק את המידע שנשלח לחיבור של HA. ייתכנו משובים במקביל מפעולות אחרות.
+- **מכשירי הבית** בחיבור AMX אפשר להוסיף מכשיר, לערוך, לשכפל או להסיר אותו. כשיש התאמות בין שמות תופיע אפשרות זיהוי. השמות ״סלון · מאוורר הדלקה״ ו״סלון · מאוורר כיבוי״ יוצעו כמאוורר אחד. ההתאמה משתמשת בשם החדר ובסיומות בעברית או באנגלית. היא אינה מעניקה הרשאה להפעיל דבר.
+- **עריכה ואישור מכשיר** בדקו את הכתובת של כל פעולה. אישור מאפשר הפעלה גם דרך הכפתורים הבודדים שנבחרו. שינוי קישורים יוצר ישות חדשה ועלול להצריך עדכון של אוטומציות. שמירה ללא אישור משאירה את המכשיר כטיוטה. מחיקת מכשיר משאירה את מיפויי האותות. לנעילה מלאה בחרו מעבר לקריאה בלבד.
+- **עריכת מיפויים ונעילת שליטה** ניתן לשייך כמה מיפויים לחדר בבת אחת, לשכפל פעולה לכתובת פנויה ולהסיר מיפוי שאינו מקושר למכשיר. הכפתורים המשוכפלים ממתינים לאישור.
+- **ייבוא, גיבוי ושחזור** קישור הורדה חד־פעמי תקף לשתי דקות. קובץ JSON מכיל שמות, חדרים, כתובות לוגיות, טווחי ערכים וקישורים למכשירים. שמרו אותו במקום פרטי. שחזור מחליף את המיפוי בחיבור הנבחר לאחר אישור. פרטי החיבור נשארים ללא שינוי, והשליטה ננעלת עד אישור מחדש. הגיבוי אינו כולל תוכנת בקר, פרויקט פאנל, רישיון או דשבורדים.
+
+| ישות AMX | הפעולות שיש למפות |
+| --- | --- |
+| מתג או מאוורר | כפתורי הדלקה וכיבוי נפרדים. אפשר להוסיף חיווי הפעלה |
+| תריס | פתיחה, סגירה ועצירה. אפשר להוסיף חיווי סגור לחלוטין. אין קביעת אחוזי פתיחה |
+| מזגן | קירור, כיבוי, חיישן טמפרטורה ויעד במעלות צלזיוס שלמות בטווח מאומת. לחימום נדרשים גם פקודת חימום וחיוויי הפעלה וחימום נפרדים |
+| מדיה | הדלקה וכיבוי. אפשר להוסיף חיווי הפעלה, ניגון והשהיה, הגברה והנמכה |
+
+ללא חיווי אין ודאות לגבי המצב. כפתור יחיד שמחליף מצב מתאים למיפוי ככפתור רגיל. טיוטות נשארות לא זמינות עד לאישור. הרכיב משמש לניהול הפעולות ב־HA. אין בו אפשרות לשנות את תוכנית הבקר או את חשבונות המשתמשים שלו.
 
 ## חיבור ושליטה
 
@@ -60,13 +84,13 @@ For bulk setup, open **Configure → Import from a file**. Use a [UTF-8 CSV](exa
 
 כל אות תומך במיפוי אחד בכל פעם. הכתובות בדוגמאות להמחשה בלבד. קבלת משוב בכתובת מסוימת אינה מאמתת שזו כתובת ההפעלה. **פקודת שליטה זמינה רק לאחר אישור מפורש של כפתור, עמעם או ערך ניתן לשינוי.** אין לאשר שליטה על עומסים לא מזוהים. פקודת AMX נשלחת פעם אחת. הפעלה לא מבטיחה שהפעולה התבצעה. מומלץ לבדוק מול החדר עצמו. ניתן לעבור לקריאה בלבד בכל עת.
 
-הרכיב מקבל רק את מה שהפרויקט שולח לפאנל שלו. הוא אינו קורא את תעבורת האייפד. בקרת אקלים מלאה, תריסים, רכיבי מדיה ורישיון TPControl אינם כלולים. ניתן למפות משוב טמפרטורה, כפתורים מתועדים וערך יעד שלם אם הפרויקט מספק אותם. בדקו שמשמעות היחידות והגבולות תואמת לתוכנית. השוו כל מסך ותפריט משנה לפאנל הפעיל לפני שמוותרים עליו.
+הרכיב מקבל רק את מה שהפרויקט שולח לפאנל שלו. הוא אינו קורא את תעבורת האייפד. הרכיב אינו מעביר רישיון TPControl. שרשור של פעולות, לחיצה ממושכת ופקודות טקסט ייעודיות אינם נתמכים. בדקו שמשמעות היחידות והגבולות תואמת לתוכנית. השוו כל מסך ותפריט משנה לפאנל הפעיל לפני שמוותרים עליו.
 
 ## דשבורד
 
 קובצי הדוגמה זמינים בקישורים הבאים במאגר. HACS מוריד את הרכיב בלבד.
 
 - **להדגמה** הוסיפו את מצב ההדגמה והדביקו את [קובץ הדוגמה](examples/demo.yaml) בעורך התצורה הגולמית של לוח חדש וריק.
-- **לבית** לאחר המיפוי הדביקו את [התבנית](examples/dashboard-template.jinja) בכלי מפתחים ← תבנית. העתיקו את הפלט לעורך התצורה הגולמית של לוח חדש וריק. התבנית כוללת רק ישויות של הרכיב ומבקשת אישור בלחיצה על כפתור. היא לא משנה לוחות קיימים. יש להריץ שוב לאחר שינוי המיפוי.
+- **לבית** לאחר המיפוי, כשהחיבור פעיל, הדביקו את [התבנית](examples/dashboard-template.jinja) בכלי מפתחים ← תבנית. העתיקו את הפלט לעורך התצורה הגולמית של לוח חדש וריק. התבנית מקבצת לפי חדרים, מפרידה בקרה מתקדמת ומבקשת אישור בלחיצה על כפתור. חדרים של ישויות שאינן זמינות עשויים להופיע תחת ״כללי״. היא לא משנה לוחות קיימים. יש להריץ שוב לאחר שינוי המיפוי.
 
 [פרטי המימוש, בדיקות ומגבלות](TECHNICAL.md) · [רישיון GPL](LICENSE) · [ייחוס ל־TPanel](custom_components/amx_dynet/NOTICE)
