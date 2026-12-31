@@ -7,7 +7,9 @@ import traceback
 import logging
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
+from dynalite_devices_lib.dynet import DynetPacket
 from homeassistant import bootstrap, loader
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY
 from homeassistant.const import __version__
@@ -39,18 +41,205 @@ async def login(hass, session, group):
     return ws
 
 
+async def demo_walk(learn, entry, guest):
+    await learn(entry, ws=guest, expect="unauthorized")
+    idle = await learn(entry)
+    check(idle["available"] and idle["reason"] == "idle", "demo idle")
+    await learn(entry, "start", idle, ws=guest, expect="unauthorized")
+    await learn(entry, "start", expect="stale")
+    live = await learn(entry, "start", idle)
+    check(live["active"] and live["source"] == "live", "demo started")
+    await learn(entry, "stop", idle, expect="stale")
+    await learn(entry, "discard", live, expect="invalid")
+    for _ in range(3):
+        live = await learn(entry, "sample", live)
+    rows = live["origins"]["live"]["rows"]
+    check(
+        live["events"] == 3
+        and {row["key"]: row["role"] for row in rows}
+        == {"channel 1 5": "indicator", "level 1 2": "value", "light 1 1": "value"},
+        "demo feedback only",
+    )
+    stopped = await learn(entry, "stop", live)
+    check(not stopped["active"] and stopped["reason"] == "stopped", "demo stopped")
+    await learn(entry, "sample", stopped, expect="invalid")
+    cleared = await learn(entry, "discard", stopped)
+    check(not cleared["source"] and not cleared["events"], "demo discarded")
+    print("Demo learning, admin-only access, stale tickets and discard PASS")
+
+
+async def studio_import(hass, learn, entry, guest):
+    """Distinct synthetic sources must never authorize or remap a panel."""
+    text = """Input Status:Pushed [11001:1:7] - Channel 61
+Input Status:Released [11001:1:7] - Channel 61
+Input Status:Pushed [11001:1:7] - Channel 61
+Input Status:Pushed [11001:1:7] - Channel 62
+Input Status:Pushed [11001:1:7] - Channel 45
+Level From [11001:1:7] - Level 4 Value 222
+Input Status:Pushed [11002:1:7] - Channel 63
+Input Status:Pushed [11001:1:8] - Channel 64
+Unrecognized fixture line
+"""
+    revision = entry.modified_at.isoformat()
+    before = dict(entry.options)
+    idle = await learn(entry)
+    check(not idle["available"], "no offline start")
+    await learn(entry, "start", idle, expect="invalid")
+    await learn(entry, "import", idle, text="Unrecognized", expect="no_events")
+    imported = await learn(entry, "import", idle, text=text)
+    check(
+        imported["source"] == "studio"
+        and imported["events"] == 7
+        and imported["skipped"] == 1
+        and set(imported["origins"]) == {"11001:7", "11002:7", "11001:8"},
+        "distinct panel and system inventories",
+    )
+    origin = "11001:7"
+    rows = {row["key"]: row for row in imported["origins"][origin]["rows"]}
+    check(
+        rows["channel 1 61"]["hits"] == 2
+        and rows["channel 1 61"]["role"] == "button"
+        and rows["level 1 4"]["role"] == "value"
+        and rows["channel 1 45"]["existing"] == "חיווי אור",
+        "grouped presses, levels and existing mapping",
+    )
+    names = {"channel 1 61": "תאורה", "level 1 4": "עוצמה"}
+    await learn(entry, "discard", idle, expect="stale")
+    await learn(
+        entry,
+        "save",
+        imported,
+        ws=guest,
+        origin=origin,
+        names=names,
+        expect="unauthorized",
+    )
+    await learn(entry, "save", imported, names=names, expect="invalid")
+    for key in ("channel 1 63", "channel 1 64", "channel 1 99", "channel 1 45"):
+        await learn(
+            entry,
+            "save",
+            imported,
+            origin=origin,
+            names={**names, key: "בדיקה"},
+            expect="invalid",
+        )
+    check(
+        entry.options == before and entry.modified_at.isoformat() == revision,
+        "invalid selection must be atomic",
+    )
+    saved = await learn(entry, "save", imported, origin=origin, names=names)
+    await hass.async_block_till_done()
+    check(saved == {"saved": 2}, "selected points only")
+    check(
+        entry.runtime_data.points
+        == {
+            **before["points"],
+            "channel 1 61": {
+                "name": "תאורה",
+                "type": "indicator",
+                "proposal": {"type": "button"},
+            },
+            "level 1 4": {"name": "עוצמה", "type": "value"},
+        }
+        and entry.options["review"] == before["review"]
+        and entry.options["panel"] == entry.runtime_data.panel_id == 0
+        and not hass.states.get("button.amx_dynet_amx_channel_1_61")
+        and entry.runtime_data.offline
+        and entry.runtime_data.writer is None,
+        "Studio save preserves prior settings and grants no actions",
+    )
+    await learn(entry, revision=revision, expect="stale")
+    await learn(entry, "save", imported, origin=origin, names=names, expect="stale")
+    idle = await learn(entry)
+    check(not idle["source"] and not idle["events"], "one-use import")
+    saved_revision = entry.modified_at
+    duplicate = await learn(entry, "import", idle, text=text)
+    await learn(entry, "save", duplicate, origin=origin, names=names, expect="invalid")
+    await learn(entry, "discard", duplicate)
+    check(entry.modified_at == saved_revision, "duplicate import leaves options intact")
+    print("Studio origins, atomic read-only save, stale revisions and duplicates PASS")
+
+
+async def live_walk(hass, learn, setup):
+    """Feed an actual HA hub from a DyNet peer confined to loopback."""
+    accepted = asyncio.Queue()
+    server = await asyncio.start_server(
+        lambda r, w: accepted.put_nowait((r, w)), "127.0.0.1", 0
+    )
+    connect = asyncio.open_connection
+
+    async def local_peer(host, port):
+        check((host, port) == ("192.168.1.9", 12345), "fixture destination")
+        return await connect("127.0.0.1", server.sockets[0].getsockname()[1])
+
+    async with server:
+        with patch(
+            "custom_components.amx_dynet.hub.asyncio.open_connection", local_peer
+        ):
+            dy = await setup("dynet", host="192.168.1.9")
+            reader, writer = await accepted.get()
+
+            async def wait_for_status(matches):
+                async with asyncio.timeout(2):
+                    while not matches(status := await learn(dy)):
+                        await asyncio.sleep(0.01)
+                    return status
+
+            try:
+                idle = await wait_for_status(lambda status: status["available"])
+                live = await learn(dy, "start", idle)
+                await learn(dy, "sample", live, expect="invalid")
+                writer.write(DynetPacket.report_channel_level_packet(3, 2, 1, 1).msg)
+                await writer.drain()
+                live = await wait_for_status(lambda status: status["events"])
+                check(live["recent"] == [["light 3 2"]], "received feedback")
+                names = {"light 3 2": "בדיקה"}
+                await learn(
+                    dy, "save", live, origin="live", names=names, expect="invalid"
+                )
+                stopped = await learn(dy, "stop", live)
+                await learn(dy, "save", stopped, origin="live", names=names)
+                await hass.async_block_till_done()
+                check(
+                    dy.runtime_data.points
+                    == {"light 3 2": {"type": "value", "name": "בדיקה"}},
+                    "live signal saved only as sensor",
+                )
+                await learn(dy, "start", await learn(dy))
+                writer.write(DynetPacket.report_channel_level_packet(3, 4, 1, 1).msg)
+                writer.write_eof()
+                ended = await wait_for_status(lambda status: not status["active"])
+                check(
+                    ended["reason"] == "disconnected"
+                    and ended["recent"] == [["light 3 4"]]
+                    and not ended["available"],
+                    "disconnect freezes the current session and preserves feedback",
+                )
+            finally:
+                check(
+                    await hass.config_entries.async_unload(dy.entry_id), "unload DyNet"
+                )
+                check(await reader.read() == b"", "learning wrote to controller")
+                writer.close()
+                await writer.wait_closed()
+    print(
+        "Live DyNet feedback, read-only mapping, disconnect and zero controller writes PASS"
+    )
+
+
 async def run(hass):
     from custom_components.amx_dynet import panel
 
     manager = hass.config_entries
 
-    async def setup(mode):
+    async def setup(mode, **data):
         menu = await manager.flow.async_init(DOMAIN, context={"source": "user"})
         result = await manager.flow.async_configure(
             menu["flow_id"], {"next_step_id": mode}
         )
-        if mode == "amx":
-            result = await manager.flow.async_configure(result["flow_id"], {})
+        if mode == "amx" or data:
+            result = await manager.flow.async_configure(result["flow_id"], data)
         check(result["type"] == "create_entry", "entry create")
         await hass.async_block_till_done()
         entry = result["result"]
@@ -80,6 +269,21 @@ async def run(hass):
     ) as session:
         admin = await login(hass, session, GROUP_ID_ADMIN)
         guest = await login(hass, session, GROUP_ID_READ_ONLY)
+
+        async def learn(
+            target, action="status", previous=None, *, ws=admin, revision=None, **params
+        ):
+            if previous is not None:
+                params["ticket"] = previous["ticket"]
+            return await rpc(
+                ws,
+                f"{DOMAIN}/learn",
+                entry_id=target.entry_id,
+                revision=revision or target.modified_at.isoformat(),
+                action=action,
+                **params,
+            )
+
         try:
             panels = await rpc(admin, "get_panels")
             p = panels[PATH]
@@ -92,16 +296,23 @@ async def run(hass):
                 and cfg["module_url"].startswith(panel.MODULE),
                 "module metadata",
             )
-            async with session.get(
-                cfg["module_url"], allow_redirects=False
-            ) as response:
-                check(response.status == 200, f"module {response.status}")
-                body = await response.read()
-                check(
-                    body == Path(panel.__file__).with_name("panel.js").read_bytes(),
-                    "module served",
-                )
-                print("module fetch", response.status, response.content_type, len(body))
+            for url, filename in (
+                (cfg["module_url"], "panel.js"),
+                ("/amx_dynet_panel/walk.js", "walk.js"),
+            ):
+                async with session.get(url, allow_redirects=False) as response:
+                    check(response.status == 200, f"{filename} {response.status}")
+                    body = await response.read()
+                    check(
+                        body
+                        and body
+                        == Path(panel.__file__).with_name(filename).read_bytes()
+                        and response.content_type
+                        in ("application/javascript", "text/javascript"),
+                        f"{filename} module served",
+                    )
+                    print("module fetch", filename, response.status, len(body))
+            await demo_walk(learn, entry, guest)
             await rpc(guest, expect="unauthorized")
             snapshot = (await rpc(admin))["current"]
             check(
@@ -230,6 +441,8 @@ async def run(hass):
                 "offline remains disconnected",
             )
             print("offline adopt => feedback only, cannot mark ok, issue marked PASS")
+            await studio_import(hass, learn, extra, guest)
+            await live_walk(hass, learn, setup)
             check(await manager.async_unload(entry.entry_id), "unload first")
             check(PATH in await rpc(admin, "get_panels"), "sidebar until final unload")
             check(await manager.async_unload(extra.entry_id), "unload final")

@@ -1,0 +1,6 @@
+Line 1 (16:00:01):: Input Status:Pushed [11001:1:7] - Channel 61
+Line 2 (16:00:01):: Input Status:Released [11001:1:7] - Channel 61
+Line 3 (16:00:03):: Input Status:Pushed [11001:1:7] - Channel 62
+Line 4 (16:00:03):: Input Status:Released [11001:1:7] - Channel 62
+Line 5 (16:00:05):: Input Status:Pushed [11001:1:7] - Channel 61
+Line 6 (16:00:05):: Input Status:Released [11001:1:7] - Channel 61

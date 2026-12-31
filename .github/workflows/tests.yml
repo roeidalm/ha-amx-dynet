@@ -26,7 +26,10 @@ jobs:
           --entrypoint python ghcr.io/home-assistant/home-assistant:2026.8.3
           -u tests/smoke.py
       - name: Check the admin panel module
-        run: node --check custom_components/amx_dynet/panel.js
+        run: |
+          node --check custom_components/amx_dynet/panel.js
+          node --check custom_components/amx_dynet/walk.js
+          node --test tests/learning-ui.cjs
       - name: Check sidebar, permissions and review API
         run: >-
           docker run --rm --network none

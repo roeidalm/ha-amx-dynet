@@ -386,9 +386,17 @@ async def run(hass):
             )
             address = pack(">4H", 11007, 1, 7, 61)
             level = pack(">4H", 11007, 1, 7, 2)
+            walk = amx.runtime_data.walk
+            assert walk.start()
+            assert not walk.snapshot()["groups"]  # Exclude earlier level feedback.
+            await quiet(r)
             w.write(master(6, address) + master(10, level + b"\x20\x00\xe9"))
             await wait_state("sensor.amx_dynet_amx_last", "level 1 2")
             await quiet(r)
+            captured = walk.snapshot()
+            assert captured["active"] and captured["reason"] == "recording"
+            assert captured["events"] == 2
+            assert captured["groups"] == [["channel 1 61", "level 1 2"]]
             try:
                 await amx.runtime_data.control("channel 1 61")
             except HomeAssistantError:
@@ -408,6 +416,16 @@ async def run(hass):
             await wait_state("sensor.amx_dynet_amx_gaps", "3")
             await options(amx, "observe", {"exclude": ["level 1 3"]})
             await wait_state("sensor.amx_dynet_amx_gaps", "1")
+            assert walk.snapshot() == {
+                **captured,
+                "active": False,
+                "reason": "changed",
+                "remaining": 0,
+            }
+            await quiet(r)
+            print(
+                "AMX walk heard two feedback signals, sent nothing and stopped on remap"
+            )
             feedback_id = "binary_sensor.amx_dynet_amx_channel_1_61"
             await wait_state(feedback_id, "on")
             assert hass.states.get("sensor.amx_dynet_amx_level_1_2").state == "233"

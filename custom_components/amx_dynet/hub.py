@@ -14,7 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from . import demo, dynet, icsp
 from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN
 from .devices import FEEDBACK, authorized
-from .learning import Learner
+from .learning import Learner, Walk
 
 DYNET_REFRESH_LIMIT = 16
 DYNET_REPORT_TIMEOUT = 2
@@ -52,6 +52,7 @@ class Hub:
             demo.DEVICES if self.mode == DEMO else entry.options.get("devices", {})
         )
         self.learner = Learner()
+        self.walk = Walk()
         self.unsupported = {}
         self.download = None
         self.seen = hass.data.setdefault(DOMAIN, {}).setdefault(
@@ -162,7 +163,9 @@ class Hub:
 
     def _record(self, key, value, report=True):
         self.last = key
-        self.learner.record(key, key not in self.values or value != self.values[key])
+        changed = key not in self.values or value != self.values[key]
+        self.learner.record(key, changed)
+        self.walk.record(key, changed)
         self.seen[key] = self.seen.get(key, 0) + 1
         self.seen.move_to_end(key)
         if len(self.seen) > 512:
@@ -184,8 +187,9 @@ class Hub:
             async_dispatcher_send(self.hass, f"{self.signal}_monitor")
             async_dispatcher_send(self.hass, f"{self.signal}_{key}")
 
-    def invalidate_pending(self):
-        """Invalidate queued sends and outstanding reads before changing mappings."""
+    def invalidate_pending(self, *, reason="changed"):
+        """End the current walk and invalidate queued sends and outstanding reads."""
+        self.walk.stop(reason)
         self.generation += 1
         for task in list(self.readbacks.values()):
             task.cancel()
@@ -309,7 +313,7 @@ class Hub:
                     return
                 self.status = "disconnected"
             finally:
-                self.invalidate_pending()
+                self.invalidate_pending(reason="disconnected")
                 if self.writer:
                     self.writer.close()
                 self.writer = self.panel = None

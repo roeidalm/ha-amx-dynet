@@ -76,6 +76,7 @@
   h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,32px);letter-spacing:-.55px;line-height:1.25}h2{font-size:21px}
   .line{justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
   .links{gap:6px}.primary,button.primary:hover{background:var(--sea);color:#fff;padding-inline:15px}.primary:hover{filter:brightness(1.1)}
+  .learn{color:var(--sea);background:var(--tint);white-space:nowrap}.learn:hover{background:var(--tint);filter:brightness(.96)}
   .hero{justify-content:space-between;gap:28px;padding:20px 24px;border-radius:15px;background:#112f44;color:#fff;overflow:hidden}
   .hero strong{font-size:25px;letter-spacing:-.3px}.hero small{color:#c2d8e1}.stats{flex:1;min-width:0}
   .lamps{display:flex;gap:4px;margin-block:9px 13px}
@@ -125,7 +126,8 @@
     .badge{grid-area:2/3;font-size:12px;text-align:center;min-width:auto}.row .stamp{grid-area:1/3}.row .stamp button{min-height:38px;padding:8px}.hint{padding:0 12px 10px}.sub{font-size:12px}
     .account{font-size:12px}footer{font-size:12px}
   }
-  @media(max-width:380px){.bar b{font-size:12px}.bar select{max-width:30vw}.tabs{gap:4px}.tabs button{font-size:12px}.line{gap:4px}}
+  @media(max-width:460px){.bar b:has(~ select){display:none}.bar select{max-width:46vw}.bar .space{display:none}.bar select{flex:1}}
+  @media(max-width:380px){.bar b{font-size:12px}.bar select{max-width:43vw}.tabs{gap:4px}.tabs button{font-size:12px}.line{gap:4px}}
   :host([dark]){--ink:#e2eff6;--paper:#1a3040;--fine:#344f60;--muted:#aac0cf;--surface:#122736;--sea:#5bd5b4;--red:#ff9aa2;--tint:#23493f;--rose:#4f323e}
   :host([dark]) .primary{background:#00746c}
   `;
@@ -195,6 +197,7 @@
           !document.hidden &&
           !this.root.activeElement?.matches("input,select") &&
           !this.modal.open &&
+          !this.walkOpen &&
           !this.busy
         )
           this.load();
@@ -230,6 +233,26 @@
         this.main.innerHTML = `<div class="empty"><p>${this.t("לא ניתן לטעון את הנתונים. בדקו הרשאות וחיבור ל־HA.", "Could not load this view. Check admin access and the HA connection.")}</p>${button("refresh", "refresh", "Refresh", this.t("נסו שוב", "Try again"))}</div>`;
       } finally {
         this.busy = false;
+      }
+    }
+    async openLearning() {
+      if (this.walkOpen) return;
+      this.walkOpen = true;
+      try {
+        if (!customElements.get("amx-dynet-learning")) await import("/amx_dynet_panel/walk.js?v=0.5.0");
+        const learner = document.createElement("amx-dynet-learning");
+        this.root.append(learner);
+        await learner.open(this, { css, icon, escape, opts });
+      } catch {
+        this.toast(
+          this.t(
+            "טעינת מסך הלימוד נכשלה. רעננו את הדף.",
+            "Learning view failed to load. Refresh this page.",
+          ),
+        );
+      } finally {
+        this.walkOpen = false;
+        if (this.isConnected) await this.load(this.current?.entry_id, true);
       }
     }
     async save(edit) {
@@ -359,7 +382,7 @@
       };
       this.main.innerHTML += `<div class="wrap">
         <div class="line"><div><h1>${t("בדיקת הבית", "Home check")}</h1><div class="account"><i class="dot ${c.status === "ready" ? "ready" : ""}"></i>${status}</div></div>
-        <div class="links">${button("csv", "down", csv, "<span>" + csv + "</span>")}${button("add", "add", add, "<span>" + add + "</span>", 'class="primary"')}</div></div>
+        <div class="links">${["amx", "dynet", "demo"].includes(c.mode) ? button("learn", "signal", t("לימוד רציף", "Learn"), t("לימוד רציף", "Learn"), 'class="learn"') : ""}${button("csv", "down", csv, "<span>" + csv + "</span>")}${button("add", "add", add, "<span>" + add + "</span>", 'class="primary"')}</div></div>
         <section class="hero"><div><strong>${byMark[0][1]} ${t("מתוך", "of")} ${map.length}</strong><small>${t("מיפויים שסומנו כתקינים", "Mappings marked passed")}</small></div>
         <div class="stats"><div class="lamps" aria-hidden="true">${lamps || "<i></i>"}</div><div class="legend">${byMark.map(([mark, n]) => `<span><i class="dot ${mark}"></i>${n} ${l[mark]}</span>`).join("")}</div></div></section>
         <section class="list">
@@ -512,6 +535,7 @@
         this.render();
         return;
       }
+      if (cmd === "learn") return this.openLearning();
       if (cmd === "csv") return this.report();
       const r = this.visible?.[btn.closest(".row")?.dataset.index];
       if (cmd === "ok" || cmd === "issue")

@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 import voluptuous as vol
 
 from . import review
+from .learn_api import learn
 from .const import AMX, DEMO, DOMAIN, DYNET, PLATFORMS, READ_AS, normalize
 
 PATH = "amx-dynet"
@@ -179,10 +180,16 @@ async def async_attach(hass, entry):
                 [
                     StaticPathConfig(
                         MODULE, str(Path(__file__).with_name("panel.js")), False
-                    )
+                    ),
+                    StaticPathConfig(
+                        "/amx_dynet_panel/walk.js",
+                        str(Path(__file__).with_name("walk.js")),
+                        False,
+                    ),
                 ]
             )
             websocket_api.async_register_command(hass, overview)
+            websocket_api.async_register_command(hass, learn)
             shared["registered"] = True
         if not shared["entries"]:
             if frontend.async_panel_exists(hass, PATH):
@@ -193,7 +200,7 @@ async def async_attach(hass, entry):
                 PANEL,
                 sidebar_title="AMX & DyNet",
                 sidebar_icon="mdi:home-switch",
-                module_url=MODULE + "?v=0.4.0",
+                module_url=MODULE + "?v=0.5.0",
                 require_admin=True,
             )
         shared["entries"].add(entry.entry_id)
