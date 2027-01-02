@@ -265,3 +265,113 @@ test("draft cap permits retry and the save notice includes the draft count", asy
   assert.match(ui.notice, /Device drafts · 2/);
   assert.ok(ui.closed);
 });
+
+test("WebConsole direct capture is opt-in and alternate import remains available", () => {
+  const { ui, body, foot } = reviewDialog();
+  ui.data = { source: "", active: false };
+  ui.paint();
+  assert.equal(ui.call, undefined);
+  assert.match(body.innerHTML, /Input Channel Changes/);
+  assert.match(body.innerHTML, /11001/);
+  assert.match(body.innerHTML, /data-do="studio"/);
+  assert.doesNotMatch(body.innerHTML, /data-do="live"/);
+  assert.match(foot.innerHTML, /data-do="diagnostics"/);
+  ui.inputPage = (body, foot, chooser) => {
+    body.innerHTML = chooser;
+  };
+  ui.handle("studio");
+  assert.match(body.innerHTML, /data-do="direct"/);
+  ui.handle("diagnostics");
+  assert.equal(ui.call, undefined);
+  ui.handle("direct");
+  assert.equal(ui.call, undefined);
+  ui.handle("diagnostics");
+  assert.equal(ui.call.op, "diagnostics");
+  ui.c.webconsole = false;
+  delete ui.call;
+  ui.handle("diagnostics");
+  assert.equal(ui.call, undefined);
+});
+
+test("capture shows baseline, presses, final poll and normal locked draft review", () => {
+  const { ui, body, foot } = reviewDialog();
+  const diagnostics = { phase: "starting", polls: 0, last: [], reason: "" };
+  Object.assign(ui.data, { active: true, diagnostics, remaining: 1196, events: 0 });
+  ui.paint();
+  assert.match(body.innerHTML, /Wait before pressing/);
+  assert.doesNotMatch(body.innerHTML, /Press buttons now/);
+  assert.match(foot.innerHTML, /data-do="stop"/);
+  ui.data.events = 1;
+  Object.assign(diagnostics, { phase: "recording", polls: 2, last: ["channel 1 61"] });
+  ui.paint();
+  assert.match(body.innerHTML, /Press buttons now/);
+  assert.match(body.innerHTML, /channel 1 61/);
+  assert.match(body.innerHTML, /19:56/);
+  assert.doesNotMatch(body.innerHTML, /stage-devices/);
+  ui.handle("stop");
+  assert.equal(ui.call.op, "stop");
+  diagnostics.phase = "stopping";
+  ui.paint();
+  assert.match(foot.innerHTML, /data-do="stop"[^>]*disabled/);
+  assert.match(body.innerHTML, /last check/);
+  ui.data.active = false;
+  Object.assign(diagnostics, { phase: "done", reason: "cannot_connect" });
+  ui.paint();
+  assert.match(body.innerHTML, /Cannot reach the controller/);
+  assert.match(body.innerHTML, /id="stage-devices" checked/);
+  assert.doesNotMatch(body.innerHTML, /channel 2 90/);
+  ui.handle("save");
+  assert.equal(ui.call.params.origin, "11001:7");
+  assert.equal(ui.call.params.stage_devices, true);
+});
+
+test("empty direct captures describe the cause and reset without auto-starting", () => {
+  for (const [reason, expected] of Object.entries({
+    stopped: /Input Channel Changes/,
+    timeout: /20-minute/,
+    limit: /Session full/,
+    web_auth: /permissions/,
+    web_tls: /certificate/,
+    invalid_response: /pasting/,
+    cannot_connect: /network/,
+    changed: /changed/,
+    no_filter: /Enable Input Channel Changes/,
+    busy: /active/,
+  })) {
+    const { ui, body, foot } = reviewDialog();
+    Object.assign(ui.data, {
+      active: false,
+      events: 0,
+      origins: {},
+      diagnostics: { phase: "done", reason, last: [] },
+    });
+    ui.paint();
+    assert.match(body.innerHTML, expected);
+    assert.match(foot.innerHTML, /data-do="discard"/);
+    assert.doesNotMatch(foot.innerHTML, /data-do="save"/);
+    assert.equal(ui.call, undefined);
+    ui.handle("discard");
+    assert.equal(ui.call.op, "discard");
+  }
+});
+
+test("a completed final poll racing a stop is reviewed without another capture", async () => {
+  const ui = context();
+  ui.request = Learning.prototype.request;
+  ui.c = { webconsole: true };
+  ui.modal = { open: true };
+  ui.data = { active: true, diagnostics: { phase: "recording" } };
+  const calls = [];
+  ui.panel = {
+    _hass: {
+      async callWS({ action }) {
+        calls.push(action);
+        if (action === "stop") throw { code: "invalid" };
+        return { active: false, diagnostics: { phase: "done", reason: "timeout" } };
+      },
+    },
+  };
+  await ui.request("stop");
+  assert.deepEqual(calls, ["stop", "status"]);
+  assert.equal(ui.data.diagnostics.phase, "done");
+});

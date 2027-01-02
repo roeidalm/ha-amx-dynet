@@ -11,6 +11,7 @@ from .backup import MAX_DEVICES
 from .const import AMX, DEMO, DOMAIN, DYNET
 from .devices import FEEDBACK
 from .inventory import from_feedback, from_studio, mappings, offer_button, role
+from .live_diagnostics import LiveDiagnostics
 from .profile import MAX_POINTS
 from .studio import parse_notifications
 from .suggest import suggest_devices
@@ -52,6 +53,7 @@ class Session:
     def reset(self):
         self.source = ""
         self.ticket = uuid4().hex
+        self.capture = None
         self.studio = {}
         self.skipped = 0
 
@@ -97,7 +99,10 @@ class Session:
                 },
             }
         sources = self.studio if self.source == "studio" else from_feedback(groups)
-        if self.source == "studio":
+        if self.capture is not None:
+            walk.update(self.capture.snapshot())
+            self.skipped = self.capture.filter.skipped
+        elif self.source == "studio":
             walk.update(
                 reason="imported", events=sum(i.count for i in sources.values())
             )
@@ -135,7 +140,17 @@ class Session:
         snapshot = walk.snapshot()
         action = msg["action"]
         staged = 0
-        if action == "start" and not self.source and self.available(hub):
+        if self.capture is not None and self.capture.active:
+            if action != "stop":
+                raise ValueError
+            self.capture.stop()
+        elif action == "diagnostics" and not self.source and hub.webconsole:
+            capture = LiveDiagnostics(hub)
+            capture.start()
+            self.capture = capture
+            self.studio = {capture.origin: capture.inventory}
+            self.source = "studio"
+        elif action == "start" and not self.source and self.available(hub):
             if "labels" in msg and not isinstance(msg["labels"], list):
                 raise ValueError
             if not walk.start(msg.get("labels")):
@@ -245,7 +260,17 @@ def _loaded(hass, msg):
         vol.Required("entry_id"): str,
         vol.Required("revision"): str,
         vol.Required("action"): vol.In(
-            ["status", "pulse", "start", "stop", "discard", "save", "import", "sample"]
+            [
+                "status",
+                "pulse",
+                "start",
+                "stop",
+                "discard",
+                "save",
+                "import",
+                "sample",
+                "diagnostics",
+            ]
         ),
         vol.Optional("ticket"): str,
         vol.Optional("origin"): str,
@@ -261,7 +286,7 @@ def _loaded(hass, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def learn(hass, connection, msg):
-    """The only external input is user-supplied WebConsole or Studio notification text."""
+    """Admin-only session for explicit inputs, local diagnostic reads and feedback."""
     entry = _loaded(hass, msg)
     if entry is None:
         connection.send_error(msg["id"], "stale", "Reload the connection.")

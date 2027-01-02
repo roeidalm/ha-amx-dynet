@@ -6,22 +6,23 @@ Control a local AMX NetLinx installation from Home Assistant using **WebConsole*
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.8.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.9.0.zip` into your HA configuration folder.
 
 ### Direct WebConsole control without an extra panel
 
-1. With authorized access to the NI controller, collect one real `PUSH` event from a known lamp in **Diagnostics** as described below. Keep the iPad setup intact.
-2. Choose **AMX WebConsole** in the integration or under Configure on a disconnected plan. Enter the private controller IP and paste one complete PUSH line. This reads the status of that address. HTTP is unencrypted. Optional HTTPS requires a trusted certificate matching the IP. Only Basic authentication over verified HTTPS is supported.
-3. Import the input events in the sidebar. Name pairs in one batch, for example `Living · Light On`, `Living · Light Off`, `Living · AC Cool`, `Living · AC Off`. Keep device drafts selected. Review the matches under **Home devices → Edit or enable device**. Approving a device also enables its individual actions. Start with a known light.
-4. Verify actual operation and feedback separately. Test again while TPControl is offline before retiring the iPad. No license transfer, automatic discovery of appliance identities or firmware update is involved. The [WebConsole transport](TECHNICAL.md#direct-webconsole-control) follows the 3.60.453 web interface. Compatibility with your controller and program must be checked on site.
+1. With authorized access, open **System → Manage System → Diagnostics → Edit** on the NI controller. Note the previous settings, select the iPad device and its actual system, use port 0 for all its ports and enable only **Input Channel Changes**. Click **Update** and leave the Diagnostics page. Avoid simultaneous readers.
+2. Choose **AMX WebConsole** in the integration or under Configure on a disconnected plan. Enter the private controller IP. Leave the manual PUSH field blank. When prompted, tap one known lamp on the iPad, submit and confirm the detected address. If Diagnostics works but the control check fails, continue in learning-only mode. Existing WebConsole entries can skip pairing. HTTP is unencrypted. Only Basic over verified HTTPS with a trusted IP-matching certificate is supported for credentials.
+3. In the HA sidebar choose **AMX & DyNet → Learn → Direct capture → Start capture**. Wait for **Press buttons now**. Operate familiar, safe iPad buttons in order. The iPad still operates the home. HA reads new events about every five seconds. Stop, review the list and restore the previous Diagnostics settings.
+4. Name the actions in first-seen order, for example `Living · Light On`, `Living · Light Off`, `Living · AC Cool`, `Living · AC Off`. Keep device drafts selected and save read-only. Check **Home devices → Edit or enable device**. Approving a device also enables its individual actions. Start with a known light.
+5. Verify actual operation and feedback separately. Test again while TPControl is offline before retiring the iPad. No license transfer, automatic discovery of appliance identities or firmware update is involved. The [WebConsole transport](TECHNICAL.md#direct-webconsole-control) follows the 3.60.453 web interface. Compatibility with your controller and program must be checked on site.
 
 ### Mapping and review
 
 For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv), TPanel XML pages or a sanitized NetLinx source file (.axs or .axi). Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
 
-**Learn the iPad buttons without Studio.** Open **AMX & DyNet → Learn → iPad buttons** on an AMX entry. With authorized access to the NI WebConsole, open **System → Manage System → Diagnostics → Edit**. Note the current options. Select the iPad's actual system and device, port 0 for all its ports, and **Input Channel Changes** only. After **Update**, try one safe button. Check for a PUSH row from that iPad. Press the remaining safe buttons, wait for the next refresh, copy this run's **Incoming Messages** into HA and restore the previous diagnostic options. The iPad still operates the home. Check the source, name addresses in first-seen order and save the locked proposals. WebConsole uses the existing address. For ICSP, verify the program accepts the same port and channel from a dedicated panel assigned to HA. [Procedure, example and limits](TECHNICAL.md#webconsole-input-events).
+**Live capture limits.** Each admin session runs for up to 20 minutes even if you close the dialog. WebConsole controls on that entry are blocked while learning. HA excludes the initial history and filters by device and system. Stop after the last press, then save or discard before starting again. Missing notifications, lost releases, ambiguous timestamps and tablet-only page changes may leave gaps. [Technical notes](TECHNICAL.md#live-diagnostics-capture).
 
-**Other sources.** The same input also accepts authorized Studio Notifications. You can import text or follow a growing log file in supported browsers. Both imports work on an offline AMX entry. On an active AMX or direct DyNet connection, use **Live feedback** to collect incoming reports as sensors.
+**Manual fallback.** On a WebConsole entry choose **Paste or file**. Other AMX entries can use **iPad buttons**. The same input also accepts authorized Studio Notifications. You can import text or follow a growing log file in supported browsers. Both imports work on an offline AMX entry. On an active AMX or direct DyNet connection, use **Live feedback** to collect incoming reports as sensors.
 
 **Learn by name.** On ICSP or direct DyNet, choose Live feedback → Learn by name. Check your action list, then follow the four-second prompts on a second screen while operating the iPad. Wait two seconds between prompts. A missing action leaves a gap in its own step. Only a distinct changed signal can suggest a sensor name. Confirm the suggestions before saving. The demo supports a simulated report button.
 
@@ -31,7 +32,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ## התקנה ובדיקה בעברית
 
-גרסה 0.8.0 נבדקה מול מדמים. אפשר לשלוט ב־AMX דרך WebConsole או דרך ICSP, או להתחבר לשער Philips Dynalite נפרד. השאירו את האייפד והגדרות הבקר כפי שהם עד לסיום הבדיקות בבית.
+גרסה 0.9.0 נבדקה מול מדמים. אפשר לשלוט ב־AMX דרך WebConsole או דרך ICSP, או להתחבר לשער Philips Dynalite נפרד. השאירו את האייפד והגדרות הבקר כפי שהם עד לסיום הבדיקות בבית.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -39,9 +40,9 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ### חיבור ישיר בלי להגדיר פאנל נוסף
 
-1. בגישה מורשית ל־WebConsole של הבקר, העתיקו שורת `PUSH` אמיתית אחרי לחיצה על תאורה מוכרת באייפד. [כך מקבלים את שורת הלחיצה](#לימוד-כפתורים-דרך-webconsole-בלי-studio).
-2. במסך **AMX WebConsole** הזינו את כתובת ה־IP המקומית של הבקר ואת השורה בשלמותה. אם כבר הכנתם תוכנית ללא חיבור, בחרו במסלול הזה מתוך ההגדרות שלה. הבדיקה קוראת מצב בלבד. אין רישום פאנל חדש ואין העברת רישיון.
-3. בסרגל הצד בחרו **AMX & DyNet ← לימוד רציף** והדביקו את אירועי הלחיצות. הדביקו גם רשימת שמות לפי סדר הופעת הכתובות. השאירו מסומן **הכנת טיוטות מכשירים לפי שמות הכפתורים**. לדוגמה, ארבע שורות כאלה יוצרות טיוטות של מנורה ומזגן.
+1. בגישה מורשית ל־WebConsole פתחו **System → Manage System → Diagnostics → Edit**. רשמו את ההגדרות הקיימות. בחרו את מספר המערכת והפאנל של האייפד, פורט 0 לכל הפורטים שלו, וסמנו רק **Input Channel Changes**. לחצו **Update** וצאו מדף האבחון כדי למנוע קריאה מקבילה.
+2. במסך **AMX WebConsole** הזינו את כתובת ה־IP המקומית של הבקר והשאירו את שדה ה־PUSH ריק. כשתופיע הנחיה, לחצו פעם אחת על תאורה מוכרת באייפד, לחצו על שליחה ואשרו את הכתובת שזוהתה. בחיבור WebConsole קיים דלגו על שלב זה. אם האבחון זמין ובדיקת השליטה נכשלת, אפשר להמשיך ב־**לימוד בלבד**.
+3. בסרגל הצד של HA בחרו **AMX & DyNet ← לימוד רציף ← לימוד ישיר ← התחלת לימוד**. המתינו להודעה **אפשר ללחוץ עכשיו** ועברו על הכפתורים באייפד לפי הסדר. הלחיצות מפעילות את הבית בפועל. הפעילו רק פעולות מוכרות ובטוחות. HA קורא את הלחיצות כל כחמש שניות. לחצו על **סיום ובדיקה**, החזירו את הגדרות האבחון בבקר לקדמותן ותנו שמות לפי סדר הופעת הכתובות. השאירו מסומן **הכנת טיוטות מכשירים לפי שמות הכפתורים**. לדוגמה, ארבע שורות כאלה יוצרות טיוטות של מנורה ומזגן.
 
 ```text
 סלון · תאורה הדלקה
@@ -52,6 +53,8 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 4. בחרו **מכשירי הבית ← עריכה ואישור מכשיר**. בדקו את הכתובות ואשרו קודם מנורה אחת. בדקו בחדר שהפקודות אכן מדליקות ומכבות. אם יש חיווי, ודאו שהוא מתעדכן גם בשימוש במתג הקיר. רק אחרי שהבדיקה עוברת כדאי לנסות שוב כשהאייפד מנותק זמנית מהרשת, בלי למחוק את האפליקציה.
 5. HTTP אינו מוצפן ומתאים לרשת מקומית מהימנה בלבד. אם נדרשת הזדהות, הרכיב תומך ב־Basic דרך HTTPS עם תעודה מהימנה שתואמת לכתובת. דף כניסה בדפדפן או הרשאה לצפות באבחון אינם מבטיחים הרשאה להפעיל Emulate. אין להחליש את הגדרות הבקר.
+
+**לימוד בלבד** מאפשר לאסוף ולשמור מיפויים כשהבקר מאשר קריאת Diagnostics אבל בדיקת הכתובת ב־Emulate לא עברה. להמשך שמרו או נקו את הסבב ופתחו **הגדרה ← בדיקת גישה לשליטה דרך WebConsole**. בדיקה מוצלחת שומרת את הטיוטות נעולות עד לאישור.
 
 המסלול ניסיוני ונבדק לפי ממשק הקושחה 3.60.453. ההצלחה תלויה בקושחה ובהגדרות בבית. אם שחרור לחצן לא אושר, בדקו את המכשיר בפועל לפני טעינה מחדש. [פירוט הבדיקות והמגבלות](TECHNICAL.md#direct-webconsole-control)
 
@@ -77,16 +80,16 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ## לימוד רציף מהאייפד
 
-פתחו את **AMX & DyNet** בסרגל הצד כמנהל, בחרו את החיבור המתאים ולחצו על **לימוד רציף**. בלשונית **לחיצות מהאייפד** לומדים כתובות הפעלה ובחיבור ICSP או DyNet ישיר אפשר גם ללמוד חיישנים דרך **משוב חי**. בחיבור WebConsole מתבצעות קריאות מצב לכתובות ידועות בלבד.
+פתחו את **AMX & DyNet** בסרגל הצד כמנהל ולחצו על **לימוד רציף**. בחיבור WebConsole בחרו **לימוד ישיר**. היסטוריית ההודעות הראשונית לא תיספר. בזמן האיסוף פקודות HA בחיבור זה חסומות. סגירת החלון משאירה את הלימוד פעיל עד 20 דקות, 512 כתובות או 4,096 לחיצות. אפשר לפתוח את החלון מחדש כדי לראות את המונה ולסיים. אם חסרו אירועים, בדקו את מסנן הקלט ואת רשימת הכתובות. דילוג על שחרור או היעדר חותמות זמן עלולים לגרום לספירה חלקית. מסכים פנימיים באייפד עלולים לא לייצר הודעה כלל.
 
-### לימוד כפתורים דרך WebConsole בלי Studio
+### ייבוא ידני במקרה הצורך
 
 אפשר להכין מיפויים גם ברשומת AMX שעדיין לא חוברה לבקר. ללימוד מהבית נדרשת גישה מורשית למסך האבחון של הבקר. אין צורך לשנות את פרופיל האייפד או את הרישיון.
 
 1. פתחו בדפדפן את ה־WebConsole של הבקר. בחרו **System → Manage System → Diagnostics → Edit** ורשמו את ההגדרות הקיימות. בחרו את מספר המערכת בפועל ואת מספר ה־Device של האייפד. פורט 0 כולל את כל הפורטים של האייפד. השאירו את המספרים של המערכת והמכשיר שונים מאפס.
 2. בחרו **Input Channel Changes** בלבד ולחצו **Update**. לחצו פעם אחת על כפתור תאורה מוכר. המתינו לרענון ובדקו שב־**Incoming Messages** מופיעה שורת `PUSH` עם מספר האייפד. אם חסרה שורה, בדקו את בחירת הפאנל וההרשאות לפני שממשיכים.
 3. עברו על הכפתורים בחדר בסדר מוכר. האייפד מפעיל את הבית בזמן הלימוד. דלגו על כל פעולה שעלולה לסכן אדם או רכוש. המתינו לרענון בסוף והעתיקו את השורות החדשות. החזירו את הגדרות האבחון הקודמות.
-4. ב־HA בחרו **לימוד רציף ← לחיצות מהאייפד** והדביקו את השורות. אם חלון הבקר מתמלא, הדביקו מקטעים לפי הסדר בתחתית התיבה. אירועים חופפים עם אותה חותמת זמן ואותה כתובת נספרים פעם אחת. מספר הכתובות השונות יופיע מיד.
+4. ב־HA בחרו **לימוד רציף ← הדבקה או קובץ** בחיבור WebConsole או **לחיצות מהאייפד** בשאר חיבורי AMX והדביקו את השורות. אם חלון הבקר מתמלא, הדביקו מקטעים לפי הסדר בתחתית התיבה. אירועים חופפים עם אותה חותמת זמן ואותה כתובת נספרים פעם אחת. מספר הכתובות השונות יופיע מיד.
 5. לחצו **זיהוי לחיצות**. בדקו את מספר הפאנל והמערכת. אפשר לתת שמות בבת אחת תחת **שמות לפי סדר הלחיצות**, שם לכל כתובת חדשה לפי הפעם הראשונה שהופיעה. בדקו את השמות ובחרו **שמירה לקריאה בלבד**. לחיצה שנקלטה על כתובת של חיווי קיים מאפשרת להוסיף לה הצעת כפתור במפורש.
 6. ב־WebConsole יישמרו רק כתובות של הפאנל והמערכת שנבחרו בעת החיבור. ב־ICSP ודאו שהתוכנית מקבלת את הפעולות גם מהפאנל הייעודי של HA. בחרו **אישור פעולות שהוכנו** להפעלת כפתורים בודדים או **מכשירי הבית** לאישור מכשיר שלם. התחילו בפעולה בטוחה אחת ובדקו את התוצאה בחדר.
 
@@ -136,7 +139,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 1. **בלי גישה לרשת הבית** בחרו בקר AMX והשאירו את שני השדות ריקים. תיווצר רשומה להכנה בלבד בלי לפתוח חיבור. אפשר להכין תוכנית אחת כזאת בכל פעם.
 2. **עם מיפוי קיים** בחרו הגדרה ← ייבוא, גיבוי ושחזור ← ייבוא מקובץ. אפשר להעלות [CSV במבנה הזה](examples/panel.csv) או דפי TPanel גלויים בפורמט XML, XMA או ZIP של דפים. אם יש לבעלים קובץ מקור NetLinx נקי מפרטי גישה, אפשר להעלות גם AXS או AXI בקידוד UTF-8. בחרו פאנל לסינון האירועים בקובץ. בחירה זו אינה מקצה מספר פאנל ל־HA. הוראות דינמיות, מערכים ותלויות בקבצים אחרים עלולים להישאר מחוץ למיפוי. הדוגמה כוללת כתובות להמחשה בלבד. מחקו פרטי גישה מהקובץ מראש. קובצי TP4 ו־TP5 אינם נתמכים ישירות. קריאת דוח CSV מ־TPDesign היא ניסיונית ותלויה בכותרות העמודות.
 3. **בתצוגה המקדימה** פתחו את הרשימה כדי לבדוק את השמות. סמנו רק מה להשמיט. שמירה מוסיפה חיישנים בלבד ומשאירה כתובות קיימות ללא שינוי. גם דוח שהתקבל בהצלחה עשוי להכיל חלקים שהקורא לא מכיר.
-4. **בבית** בחרו בהגדרות התוכנית **AMX WebConsole** עם שורת הלחיצה או **חיבור התוכנית דרך ICSP** עם מספר פאנל ייעודי. המיפויים נשמרים בחיבור הראשון. שינוי או הסרה של מספר פאנל ICSP שהוגדר מוחקים את המיפויים.
+4. **בבית** בחרו בהגדרות התוכנית **AMX WebConsole** עם זיהוי לפי לחיצה אחת או **חיבור התוכנית דרך ICSP** עם מספר פאנל ייעודי. המיפויים נשמרים בחיבור הראשון. שינוי או הסרה של מספר פאנל ICSP שהוגדר מוחקים את המיפויים.
 5. **בלי קובץ בחיבור ICSP או DyNet ישיר** הפעילו מהאייפד או מהקיר פעולה מוכרת. אם התקבל משוב, בחרו הוספת כל המשובים שזוהו. ייווצרו חיישנים לפי כתובת. אם תשיגו קובץ בהמשך, הסירו קודם כתובות חלקיות שרוצים להחליף. הייבוא אינו דורס עריכות.
 6. **לבדיקת חוסרים** פתחו ניהול פעולות ובדיקת חוסרים. הסימן ＋ מציין משוב ללא מיפוי, ×0 מציין כתובת שאינה ברשימת המשובים האחרונים, ○ מציין הצעה שממתינה לאישור ו־✓ מציין שליטה פעילה. החיישן ״אותות ללא מיפוי״ סופר רק את ההפרש בין המשובים האחרונים למיפוי. אפס אינו מעיד שכל הבית נתמך. הרשימה מוגבלת ל־512 כתובות ונמחקת בהפעלה מחדש של HA. המיפויים נשמרים.
 7. **להפעלת שליטה** בחרו אישור פעולות שהוכנו. סמנו יחד רק פעולות שווידאתם את משמעותן. השמירה עצמה לא שולחת פקודת הפעלה. בחרו עריכת מיפויים ונעילת שליטה ← מעבר לקריאה בלבד כדי לבטל את כל הרשאות השליטה ברשומה ולשמור את ההצעות.
@@ -180,7 +183,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 כל אות תומך במיפוי אחד בכל פעם. הכתובות בדוגמאות להמחשה בלבד. קבלת משוב בכתובת מסוימת אינה מאמתת שזו כתובת ההפעלה. **פקודת שליטה זמינה רק לאחר אישור מפורש של כפתור, עמעם או ערך ניתן לשינוי.** אין לאשר שליטה על עומסים לא מזוהים. פקודת AMX נשלחת פעם אחת. הפעלה לא מבטיחה שהפעולה התבצעה. מומלץ לבדוק מול החדר עצמו. ניתן לעבור לקריאה בלבד בכל עת.
 
-במסלול ICSP מתקבל המשוב שנשלח לפאנל של HA. במסלול WebConsole הבקר נשאל לגבי כתובות שהוגדרו. הוא אינו קורא את תעבורת האייפד. הרכיב אינו מעביר רישיון TPControl. שרשור של פעולות, לחיצה ממושכת ופקודות טקסט ייעודיות אינם נתמכים. בדקו שמשמעות היחידות והגבולות תואמת לתוכנית. השוו כל מסך ותפריט משנה לפאנל הפעיל לפני שמוותרים עליו.
+במסלול ICSP מתקבל המשוב שנשלח לפאנל של HA. במסלול WebConsole הבקר נשאל לגבי כתובות שהוגדרו ובסבב לימוד נקראות הודעות אבחון. הוא אינו קורא את תעבורת האייפד. הרכיב אינו מעביר רישיון TPControl. שרשור של פעולות, לחיצה ממושכת ופקודות טקסט ייעודיות אינם נתמכים. בדקו שמשמעות היחידות והגבולות תואמת לתוכנית. השוו כל מסך ותפריט משנה לפאנל הפעיל לפני שמוותרים עליו.
 
 ## דשבורד
 

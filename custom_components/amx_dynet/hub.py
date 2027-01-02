@@ -45,6 +45,9 @@ class Hub:
         self.webconsole = (
             self.mode == AMX and entry.data.get("transport") == "webconsole"
         )
+        self.diagnostics_only = self.webconsole and bool(
+            entry.data.get("diagnostics_only")
+        )
         self.offline = self.mode == AMX and "host" not in entry.data
         self.panel_id = entry.options.get("panel", 0)
         self.points = (
@@ -69,6 +72,7 @@ class Hub:
         self.builders = {}
         self.generation = 0
         self._suspended = False
+        self.capture = None
         self._stopped = False
         self._refresh_pending = None
         self._refresh_start = 0
@@ -122,6 +126,11 @@ class Hub:
     def start(self):
         if self.offline:
             self.status = "offline"
+        elif self.diagnostics_only:
+            self.status = "diagnostics_only"
+            self.entry.async_on_unload(
+                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
+            )
         elif self.mode == LISTEN:
             self.status = "listening"
             self.entry.async_on_unload(
@@ -192,8 +201,14 @@ class Hub:
             async_dispatcher_send(self.hass, f"{self.signal}_monitor")
             async_dispatcher_send(self.hass, f"{self.signal}_{key}")
 
+    @property
+    def capturing(self):
+        return self.capture is not None
+
     def invalidate_pending(self, *, reason="changed"):
         """End the current walk and invalidate queued sends and outstanding reads."""
+        if self.capture is not None:
+            self.capture.abort()
         self.walk.stop(reason)
         self.generation += 1
         for task in list(self.readbacks.values()):
@@ -324,7 +339,7 @@ class Hub:
                 async with self.send_lock:
                     if self.status not in ("connecting", "disconnected", "ready"):
                         return
-                    if not self._suspended:
+                    if not self._suspended and not self.capturing:
                         await self._web_report(key)
             except webconsole.WebError as exc:
                 if self._suspended:
@@ -343,6 +358,7 @@ class Hub:
         async with self.send_lock:
             if (
                 self.status != "ready"
+                or self.capturing
                 or gen != self.generation
                 or self._suspended
                 or not self._current_mapping()
@@ -584,6 +600,7 @@ class Hub:
         )
         if (
             self.mode == LISTEN
+            or self.diagnostics_only
             or self._suspended
             or not self._current_mapping()
             or not item
@@ -603,6 +620,10 @@ class Hub:
             demo.simulate(self, key, level)
             return
         if self.webconsole:
+            if self.capturing:
+                raise HomeAssistantError(
+                    "Stop Diagnostics learning before using WebConsole controls"
+                )
             await self._web_control(key, level)
             return
         writer = self.writer

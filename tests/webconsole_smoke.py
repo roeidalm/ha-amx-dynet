@@ -86,7 +86,11 @@ async def setup(hass, console):
         menu["flow_id"], {"next_step_id": "webconsole"}
     )
     assert form["step_id"] == "webconsole", form
-    for row in ("", "RELEASE[11001:2:7,62]", "PUSH[11001:2:7,62]\nPUSH[11001:2:7,61]"):
+    for row in (
+        "not an input",
+        "RELEASE[11001:2:7,62]",
+        "PUSH[11001:2:7,62]\nPUSH[11001:2:7,61]",
+    ):
         form = await manager.flow.async_configure(
             form["flow_id"], {**SETTINGS, "address": row}
         )
@@ -261,6 +265,21 @@ async def exercise(hass, console, entry):
     ac = await add("climate", "AC", {"cool": "channel 2 71", "off": "channel 2 72"})
     assert set(hass.states.get(ac).attributes["hvac_modes"]) == {"off", "cool"}
     assert all(action == "status" for action, _ in console.calls), console.calls
+    from custom_components.amx_dynet.live_diagnostics import LiveDiagnostics
+
+    capture = LiveDiagnostics(entry.runtime_data)
+    with patch("custom_components.amx_dynet.diagnostic_feed.fetch", return_value=[]):
+        capture.start()
+        try:
+            await invoke(lamp, "turn_on")
+        except HomeAssistantError:
+            pass
+        else:
+            raise AssertionError("Command accepted during capture")
+        assert all(action == "status" for action, _ in console.calls)
+        capture.stop()
+        await capture.task
+    print("PASS control blocked during live capture")
     for entity, service, args, channel in (
         (lamp, "turn_on", {}, "61"),
         (lamp, "turn_off", {}, "62"),

@@ -150,6 +150,7 @@
     no_greeting: ["אין תגובה", "No greeting"],
     release_unconfirmed: ["שחרור לא אושר, בדקו את המכשיר", "Release unconfirmed, check device"],
     unconfirmed: ["הרישום לא אושר", "Unconfirmed registration"],
+    diagnostics_only: ["לימוד בלבד", "Learning only"],
     offline: ["הכנה ללא חיבור", "Offline planning"],
   };
   class Review extends HTMLElement {
@@ -240,7 +241,7 @@
       if (this.walkOpen) return;
       this.walkOpen = true;
       try {
-        if (!customElements.get("amx-dynet-learning")) await import("/amx_dynet_panel/walk.js?v=0.8.0");
+        if (!customElements.get("amx-dynet-learning")) await import("/amx_dynet_panel/walk.js?v=0.9.0");
         const learner = document.createElement("amx-dynet-learning");
         this.root.append(learner);
         await learner.open(this, { css, icon, escape, opts });

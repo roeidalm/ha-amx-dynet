@@ -35,11 +35,11 @@
         }
       },
       "webconsole": {
-        "title": "Use the existing iPad address",
-        "description": "On a trusted home network with authorized access, paste one real PUSH line from WebConsole Diagnostics for a known light. Setup reads status only. No new panel is registered. HTTP is unencrypted. Select HTTPS only for a trusted certificate matching the IP.",
+        "title": "Connect to the AMX controller",
+        "description": "Enter the controller IP on a trusted local network. Leave the PUSH line blank to identify the iPad from Diagnostics. Enable Input Channel Changes for the iPad in WebConsole first, then leave the Diagnostics page. Setup only reads status and inputs. HTTP is unencrypted. HTTPS needs a trusted certificate matching the IP.",
         "data": {
           "host": "Controller IP address (optional port)",
-          "address": "PUSH line from the iPad",
+          "address": "Manual setup only · one PUSH line",
           "https": "Use HTTPS"
         }
       },
@@ -50,6 +50,18 @@
           "username": "Username",
           "password": "Password"
         }
+      },
+      "web_pair": {
+        "title": "Press one known light on the iPad",
+        "description": "Press and release one known light button now, then select Submit. The iPad really operates the light. Avoid other buttons until the next step. HA checks only for new button inputs."
+      },
+      "web_confirm": {
+        "title": "Confirm the iPad input",
+        "description": "Detected device, port and system **{address}** on channel **{channel}**. Continue only if this was your press. HA checks this address without operating it. Start a new learning session from the AMX & DyNet sidebar to collect all the buttons."
+      },
+      "web_readonly": {
+        "title": "Continue with learning only?",
+        "description": "Diagnostics received your iPad press. HA could not verify the control status. Submit to keep a learning-only entry. You can collect buttons and prepare devices, then check control later from Configure. No actions will be enabled."
       }
     },
     "error": {
@@ -58,8 +70,10 @@
       "invalid_push": "Paste one complete PUSH line with the actual panel, port, system and channel.",
       "web_auth": "Access denied or sign-in method unsupported. Only Basic over verified HTTPS is supported.",
       "web_tls": "HTTPS verification failed. Check certificate, address and TLS support.",
-      "invalid_response": "No matching WebConsole status. Check the PUSH line, access and firmware compatibility.",
-      "cannot_connect": "No response from WebConsole. Check the network, IP and port."
+      "invalid_response": "Unexpected WebConsole reply. Check Diagnostics, the input address, access and firmware compatibility.",
+      "cannot_connect": "No response from WebConsole. Check the network, IP and port.",
+      "web_multiple": "More than one new address appeared. Try one light button again.",
+      "web_no_press": "No new press. Check Input Channel Changes for the iPad, leave the WebConsole Diagnostics page, then try again."
     },
     "abort": {
       "already_configured": "Already configured."
@@ -80,7 +94,8 @@
           "files": "Import, backup and restore",
           "learn": "Learn from one action",
           "read_levels": "Refresh dimmer levels",
-          "webconsole": "AMX WebConsole · direct HTTP (experimental)"
+          "webconsole": "AMX WebConsole · direct HTTP (experimental)",
+          "web_enable": "Check WebConsole control access"
         }
       },
       "panel": {
@@ -313,17 +328,37 @@
         }
       },
       "webconsole": {
-        "title": "Use the existing iPad address",
-        "description": "On a trusted home network with authorized access, paste one real PUSH line from WebConsole Diagnostics for a known light. Setup reads status only. No new panel is registered. HTTP is unencrypted. Select HTTPS only for a trusted certificate matching the IP.",
+        "title": "Connect to the AMX controller",
+        "description": "Enter the controller IP on a trusted local network. Leave the PUSH line blank to identify the iPad from Diagnostics. Enable Input Channel Changes for the iPad in WebConsole first, then leave the Diagnostics page. Setup only reads status and inputs. HTTP is unencrypted. HTTPS needs a trusted certificate matching the IP.",
         "data": {
           "host": "Controller IP address (optional port)",
-          "address": "PUSH line from the iPad",
+          "address": "Manual setup only · one PUSH line",
           "https": "Use HTTPS"
         }
       },
       "web_login": {
         "title": "WebConsole sign-in",
         "description": "The controller requests HTTP Basic over verified HTTPS. Use an authorized account. Home Assistant stores these credentials in the configuration entry.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "web_pair": {
+        "title": "Press one known light on the iPad",
+        "description": "Press and release one known light button now, then select Submit. The iPad really operates the light. Avoid other buttons until the next step. HA checks only for new button inputs."
+      },
+      "web_confirm": {
+        "title": "Confirm the iPad input",
+        "description": "Detected device, port and system **{address}** on channel **{channel}**. Continue only if this was your press. HA checks this address without operating it. Start a new learning session from the AMX & DyNet sidebar to collect all the buttons."
+      },
+      "web_readonly": {
+        "title": "Continue with learning only?",
+        "description": "Diagnostics received your iPad press. HA could not verify the control status. Submit to keep a learning-only entry. You can collect buttons and prepare devices, then check control later from Configure. No actions will be enabled."
+      },
+      "web_enable": {
+        "title": "Verify control status",
+        "description": "Check the learned address again without sending commands. A valid response switches to the regular WebConsole connection. Device approval is still required. For HTTPS leave both fields empty to use the existing settings.",
         "data": {
           "username": "Username",
           "password": "Password"
@@ -344,7 +379,8 @@
       "need_buttons": "Map at least {count} distinct buttons first, manually or by import. Pending controls also work.",
       "need_temperature": "Add a temperature sensor and a bounded whole-degree Celsius number for the target.",
       "read_complete": "Received fresh reports from {count} dimmers in this batch.",
-      "read_unavailable": "Refresh unavailable. Check the connection and approved dimmers and try again."
+      "read_unavailable": "Refresh unavailable. Check the connection and approved dimmers and try again.",
+      "finish_learning": "Save or discard the current learning session, then reopen Configure."
     },
     "error": {
       "invalid_item": "Choose a type and a name of 1 to 75 characters.",
@@ -363,8 +399,10 @@
       "invalid_push": "Paste one complete PUSH line with the actual panel, port, system and channel.",
       "web_auth": "Access denied or sign-in method unsupported. Only Basic over verified HTTPS is supported.",
       "web_tls": "HTTPS verification failed. Check certificate, address and TLS support.",
-      "invalid_response": "No matching WebConsole status. Check the PUSH line, access and firmware compatibility.",
-      "cannot_connect": "No response from WebConsole. Check the network, IP and port."
+      "invalid_response": "Unexpected WebConsole reply. Check Diagnostics, the input address, access and firmware compatibility.",
+      "cannot_connect": "No response from WebConsole. Check the network, IP and port.",
+      "web_multiple": "More than one new address appeared. Try one light button again.",
+      "web_no_press": "No new press. Check Input Channel Changes for the iPad, leave the WebConsole Diagnostics page, then try again."
     }
   },
   "selector": {
@@ -410,7 +448,8 @@
           "no_greeting": "No greeting received",
           "unconfirmed": "Panel registration unconfirmed",
           "offline": "Preparing offline",
-          "release_unconfirmed": "Release unconfirmed. Check the device before reloading."
+          "release_unconfirmed": "Release unconfirmed. Check the device before reloading.",
+          "diagnostics_only": "Diagnostics learning only"
         }
       },
       "latest": {

@@ -73,16 +73,36 @@ def query(settings, key, action="status", value=None):
     )
 
 
-def _xml(payload):
-    # Only the legacy numeric XML response. Do not load stylesheets or DTDs.
-    if len(payload) > MAX_REPLY or b"<!" in payload or b"\0" in payload:
+def _xml(payload, *, expected_root="control"):
+    # Only the expected legacy XML response. Do not load stylesheets or DTDs.
+    if (
+        len(payload) > MAX_REPLY
+        or b"\0" in payload
+        or re.search(rb"<!(?!\[CDATA\[)", payload)
+    ):
+        raise WebError("invalid_response")
+    # Some NI web resources declare Latin-1. Never use an arbitrary codec
+    # selected by a response or let an encoding change hide XML markup.
+    declaration = re.match(
+        rb"""<\?xml\s+[^?]*?\bencoding\s*=\s*["']([^"']+)["']""",
+        payload.removeprefix(b"\xef\xbb\xbf"),
+    )
+    encoding = declaration[1].lower() if declaration else b"utf-8"
+    if encoding not in (b"utf-8", b"utf8", b"iso-8859-1"):
         raise WebError("invalid_response")
     try:
-        root = ET.fromstring(payload.decode("utf-8-sig"))
+        root = ET.fromstring(
+            payload.decode("latin-1" if encoding == b"iso-8859-1" else "utf-8-sig")
+        )
     except (ET.ParseError, UnicodeError, ValueError):
-        raise WebError("invalid_response") from None
-    if root.tag != "control" or any(
-        str(node.tag).lower() in {"error", "fault", "exception"} for node in root.iter()
+        root = None
+    if (
+        root is None
+        or root.tag != expected_root
+        or any(
+            str(node.tag).lower() in {"error", "fault", "exception"}
+            for node in root.iter()
+        )
     ):
         raise WebError("invalid_response")
     return root
@@ -176,7 +196,7 @@ def _destination(settings):
     return host, port, secure, headers
 
 
-def _request(settings, path):
+def _request(settings, path, *, expected_root="control"):
     host, port, secure, headers = _destination(settings)
     connection = (HTTPSConnection if secure else HTTPConnection)(host, port, timeout=3)
     try:
@@ -195,7 +215,7 @@ def _request(settings, path):
                 raise WebError("web_auth")
             if response.status != 200:
                 raise WebError("invalid_response")
-            return _xml(response.read(MAX_REPLY + 1))
+            return _xml(response.read(MAX_REPLY + 1), expected_root=expected_root)
     except SSLError:
         raise WebError("web_tls") from None
     except (OSError, HTTPException):

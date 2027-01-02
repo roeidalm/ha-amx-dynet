@@ -44,6 +44,13 @@ jobs:
           -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1
           --entrypoint python ghcr.io/home-assistant/home-assistant:2026.8.3
           -u tests/webconsole_smoke.py
+      - name: Check live NI Diagnostics capture and approval
+        run: >-
+          docker run --rm --network none
+          -v "$PWD:/src:ro" -w /src
+          -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1
+          --entrypoint python ghcr.io/home-assistant/home-assistant:2026.8.3
+          -u tests/diagnostics_smoke.py
   hassfest:
     runs-on: ubuntu-latest
     timeout-minutes: 10

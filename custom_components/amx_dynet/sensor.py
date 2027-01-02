@@ -30,6 +30,7 @@ class Status(Local, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = [
         "offline",
+        "diagnostics_only",
         "ready",
         "connecting",
         "listening",

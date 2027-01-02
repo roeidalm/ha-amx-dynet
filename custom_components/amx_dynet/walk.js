@@ -96,6 +96,13 @@
     .how{padding:1px 12px;border-radius:10px;background:var(--surface)}
     .how ol{margin:3px 0 12px;padding-inline-start:23px;font-size:14px;line-height:1.55}
     .how li+li{margin-top:6px}
+    .direct-setup{margin:14px 0;padding-inline-start:23px;font-size:15px;line-height:1.55}
+    .direct-setup li+li{margin-top:9px}
+    .direct-setup bdi{font-weight:600;overflow-wrap:anywhere}
+    .diagnostics .rail{font-size:15px}
+    .diagnostics .strip strong{display:block;line-height:1.3}
+    .diagnostics .strip small{line-height:1.5}
+    .diagnostics[data-phase=starting] .rail,.diagnostics[data-phase=stopping] .rail{color:#ffd58d}
     .paste-label{display:block;margin:17px 0 3px;font-weight:600}
     .readings:not(:empty){font-size:14px;border-radius:8px;font-weight:600;background:var(--tint);color:var(--sea);padding:8px 12px;margin:4px 0 9px}
     .controls{margin:12px 0 0}.controls button,.outlined{border:1px solid var(--fine)}
@@ -304,6 +311,11 @@
           );
           this.get(".bottom").innerHTML = "";
           this.data = null;
+        } else if (action === "stop" && this.data?.diagnostics && error.code === "invalid") {
+          // The last poll can finish between drawing the stop button and a click.
+          this.queued = "status";
+        } else if (action === "diagnostics" && this.diagnosticsMessage(error.code)) {
+          this.warn(this.diagnosticsMessage(error.code));
         } else if (error.code === "no_events") {
           this.warn(
             t(
@@ -337,7 +349,13 @@
         this.busy = false;
         const next = this.queued;
         this.queued = "";
-        if (next && this.data?.active && this.modal.open) this.request(next);
+        if (
+          next &&
+          this.data?.active &&
+          this.modal.open &&
+          !(next === "stop" && this.data.diagnostics?.phase === "stopping")
+        )
+          this.request(next);
       }
     }
     async decode(file) {
@@ -531,6 +549,117 @@
       </section>`;
     }
 
+    directPage(body, foot, chooser) {
+      const { t, escape } = this;
+      const [device, system] = this.requiredOrigin().split(":");
+      body.innerHTML =
+        chooser +
+        `
+        <h3>${t("לימוד כפתורים מהאייפד", "Learn buttons from the iPad")}</h3>
+        <div class="readings">${t("פאנל", "Panel")} ${escape(device || "—")} · ${t("מערכת", "System")} ${escape(system || "—")}</div>
+        <ol class="direct-setup">
+          <li>${t("ב־WebConsole פתחו", "In WebConsole, open")} <bdi dir="ltr">System → Manage System → Diagnostics → Edit</bdi>.</li>
+          <li>${t("רשמו את ההגדרות הקודמות. בחרו את הפאנל והמערכת שלמעלה, פורט 0 לכל פורטי האייפד. סמנו רק", "Note the previous settings. Select the panel and system above, using port 0 for all iPad ports. Enable only")} <bdi dir="ltr">Input Channel Changes</bdi> ${t("ולחצו", "and click")} <bdi dir="ltr">Update</bdi>.</li>
+          <li>${t("צאו מדף Diagnostics כדי שלא יקרא את הלחיצות במקביל. התחילו כאן והמתינו להודעה ״אפשר ללחוץ עכשיו״.", "Leave the Diagnostics page so it does not read the same events. Start here and wait for “Press buttons now”.")}</li>
+        </ol>
+        <p>${t("הלחיצות באייפד מפעילות את הבית. בחרו רק פעולות מוכרות ובטוחות. בזמן הלימוד HA קורא את האירועים בלי לשלוח פקודות או לשנות הגדרות בבקר.", "iPad presses operate the home. Use only familiar, safe actions. During learning HA reads events without sending commands or changing controller settings.")}</p>
+        <small>${t("הלימוד נמשך עד 20 דקות גם אם תסגרו את החלון. בסיום החזירו את ההגדרות הקודמות בבקר.", "Learning continues for up to 20 minutes even if you close this view. Restore the previous controller settings when finished.")}</small>`;
+      foot.innerHTML =
+        `<small class="footerNote">${t("בדיקה כל 5 שניות. אירועים קודמים לא ייכללו.", "Checks every 5 seconds. Earlier events are excluded.")}</small>` +
+        this.btn("diagnostics", t("התחלת לימוד", "Start capture"), "primary", !device || !system);
+    }
+
+    diagnosticsMessage(reason) {
+      const { t } = this;
+      const messages = {
+        timeout: t("חלפו 20 דקות והלימוד הסתיים.", "Learning reached the 20-minute limit."),
+        limit: t("הסבב התמלא. המשיכו בסבב חדש.", "Session full. Continue in a new session."),
+        web_auth: t(
+          "אין גישה ל־Diagnostics. בדקו את הרשאות החשבון בבקר.",
+          "Check the controller account’s Diagnostics permissions.",
+        ),
+        web_tls: t(
+          "החיבור המאובטח נכשל. בדקו את כתובת הבקר ואת התעודה.",
+          "Secure connection failed. Check the controller address and certificate.",
+        ),
+        invalid_response: t(
+          "תשובת הבקר לא זוהתה. אפשר לנסות הדבקה ידנית.",
+          "Unexpected controller response. Try pasting the events instead.",
+        ),
+        cannot_connect: t(
+          "אין חיבור לבקר. בדקו את הכתובת ואת הרשת המקומית.",
+          "Cannot reach the controller. Check its address and the local network.",
+        ),
+        changed: t(
+          "החיבור או המיפוי השתנו. בדקו את ההגדרות לפני סבב נוסף.",
+          "Connection or mapping changed. Check settings before another session.",
+        ),
+        no_filter: t(
+          "ב־Diagnostics סמנו Input Channel Changes עבור פאנל האייפד ולחצו Update. צאו מהדף לפני ניסיון נוסף.",
+          "Enable Input Channel Changes for the iPad in Diagnostics. Click Update and leave that page before retrying.",
+        ),
+        busy: t(
+          "איסוף אחר כבר פעיל. סיימו אותו ונסו שוב.",
+          "Another capture is active. Finish it before retrying.",
+        ),
+      };
+      return Object.hasOwn(messages, reason) ? messages[reason] : "";
+    }
+
+    directProgress(body, foot) {
+      const { data: d, t, escape } = this;
+      const { phase, last, polls } = d.diagnostics;
+      const seconds = Math.max(0, Math.ceil(d.remaining));
+      const waiting = phase === "starting",
+        stopping = phase === "stopping";
+      const count = d.origins[this.requiredOrigin()]?.rows.length || 0;
+      const title = waiting
+        ? t("המתינו לפני הלחיצה", "Wait before pressing")
+        : stopping
+          ? t("מסיימים את האיסוף", "Finishing capture")
+          : t("אפשר ללחוץ עכשיו", "Press buttons now");
+      const tip = waiting
+        ? t(
+            "HA קורא את הרשומות הקודמות כדי להשאיר אותן מחוץ לסבב.",
+            "HA is reading earlier events to exclude them from this session.",
+          )
+        : stopping
+          ? t(
+              "ממתינים לבדיקה האחרונה. אין צורך בלחיצות נוספות.",
+              "Waiting for the last check. No further presses are needed.",
+            )
+          : t(
+              "לחצו פעם אחת על כל כפתור מוכר ובטוח באייפד. הלחיצות מפעילות את הבית. המתינו לעדכון המונה אחרי הלחיצה האחרונה.",
+              "Press each familiar, safe iPad button once. The presses operate the home. Wait for the count to update after the last press.",
+            );
+      body.innerHTML = `<section class="diagnostics" data-phase="${escape(phase)}">
+        <div class="strip"><div class="rail"><span>${t("לימוד ישיר", "Direct capture")}</span><bdi dir="ltr">${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}</bdi></div>
+        <strong role="status">${title}</strong>
+        <small>${t("לחיצות", "Presses")} ${d.events} · ${t("כתובות שונות", "Distinct addresses")} ${count} · ${t("בדיקות", "Checks")} ${polls}</small></div>
+        <p>${tip}</p>
+        ${!d.events && polls >= 4 && !stopping ? `<p class="guide-note">${t("כבר לחצתם והמונה נשאר על אפס? בדקו ש־Input Channel Changes פעיל למספר האייפד ושדף Diagnostics סגור.", "Already pressed a button? Check Input Channel Changes for this iPad and close the Diagnostics page.")}</p>` : ""}
+        ${
+          last.length
+            ? `<small>${t("לחיצות אחרונות", "Recent presses")}</small>${last
+                .slice(-3)
+                .map((key) => `<div class="log"><code dir="ltr">${escape(key)}</code></div>`)
+                .join("")}`
+            : ""
+        }
+        <small>${t("HA בודק כל 5 שניות. השאירו את דף Diagnostics סגור.", "HA checks every 5 seconds. Keep the Diagnostics page closed.")}</small>
+      </section>`;
+      if (this.get('[data-do="stop"]')?.disabled !== stopping) {
+        foot.innerHTML =
+          `<small class="footerNote">${t("הלימוד ממשיך גם אם סוגרים את החלון.", "Closing this view keeps learning active.")}</small>` +
+          this.btn(
+            "stop",
+            stopping ? t("מסיימים…", "Finishing…") : t("סיום ובדיקה", "Stop and review"),
+            "primary",
+            stopping,
+          );
+      }
+    }
+
     inputPage(body, foot, chooser) {
       const { t } = this;
       const btn = this.btn.bind(this);
@@ -541,7 +670,7 @@
         ${
           this.c.webconsole
             ? `<div class="readings">${t("פאנל ומערכת לחיבור הזה", "Panel and system for this connection")} · <bdi dir="ltr">${this.escape(this.requiredOrigin() || "—")}</bdi></div>
-        <small>${t("בחיבור WebConsole מתבצעות בדיקות מצב תקופתיות. לימוד משוב חי אינו זמין בחיבור הזה.", "WebConsole checks status periodically. Live feedback learning is unavailable for this connection.")}</small>`
+        <small>${t("אפשר להדביק שורות קיימות או לבחור קובץ טקסט.", "Paste existing rows or choose a text file.")}</small>`
             : ""
         }
         <p>${t("פתחו את Diagnostics בבקר ובחרו את האייפד. לחצו פעם אחת על כל כפתור מוכר ובטוח בחדר. הלחיצות מפעילות את הבית.", "Open controller Diagnostics and select the iPad. Press each familiar, safe button in the room once. These presses operate the home.")}</p>
@@ -622,13 +751,16 @@
         amx = this.c.mode === "amx";
       if (!d.active) clearInterval(this.tick);
       if (!d.source) {
-        if (this.c.webconsole) this.method = "studio";
-        else this.method ??= amx ? "studio" : "live";
+        this.method ??= this.c.webconsole ? "direct" : amx ? "studio" : "live";
         const studio = this.method === "studio";
-        const chooser =
-          amx && !this.c.webconsole
-            ? `<div class="chooser">${btn("studio", t("לחיצות מהאייפד", "iPad buttons"), studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
-            : "";
+        if (this.c.webconsole) {
+          const tabs = `<div class="chooser">${btn("direct", t("לימוד ישיר", "Direct capture"), studio ? "" : "current")}${btn("studio", t("הדבקה או קובץ", "Paste or file"), studio ? "current" : "")}</div>`;
+          if (studio) return this.inputPage(body, foot, tabs);
+          return this.directPage(body, foot, tabs);
+        }
+        const chooser = amx
+          ? `<div class="chooser">${btn("studio", t("לחיצות מהאייפד", "iPad buttons"), studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
+          : "";
         if (studio) {
           this.inputPage(body, foot, chooser);
         } else {
@@ -642,6 +774,25 @@
           foot.innerHTML = `<small class="footerNote">${t("עד 20 דקות או 4,096 אירועים", "Up to 20 minutes or 4,096 events")}</small>${btn("start", t("סבב חופשי", "Free session"), "outlined", !d.available)}${btn("agenda", t("לימוד לפי שמות", "Learn by name"), "primary", !d.available)}`;
         }
         return;
+      }
+      let captureNote = "";
+      if (d.diagnostics) {
+        this.method = "direct";
+        if (d.active) return this.directProgress(body, foot);
+        const message = this.diagnosticsMessage(d.diagnostics.reason);
+        captureNote = `${message ? `<p class="danger" role="alert">${message}</p>` : ""}
+          <small class="guide-note">${t("בסיום הלימוד החזירו את הגדרות Diagnostics הקודמות בבקר.", "When done learning, restore the controller’s previous Diagnostics settings.")}</small>`;
+        if (!d.events) {
+          this.rows = [];
+          this.origin = undefined;
+          body.innerHTML = `<h3>${t("לא נקלטו לחיצות מהאייפד", "No iPad presses received")}</h3>
+            ${message ? "" : `<p>${t("בדקו את מספרי הפאנל והמערכת ואת בחירת Input Channel Changes. צאו מדף Diagnostics לפני ניסיון נוסף.", "Check the panel, system and Input Channel Changes setting. Leave the Diagnostics page before another attempt.")}</p>`}
+            ${captureNote}`;
+          foot.innerHTML =
+            btn("close", t("סגירה", "Close")) +
+            btn("discard", t("חזרה לבחירת השיטה", "Back to methods"), "primary");
+          return;
+        }
       }
       if (d.active && d.guide) return this.showStep();
       if (d.active) {
@@ -721,7 +872,7 @@
             "בדקו שזה האייפד הנכון. הלחיצות יישמרו כהצעות נעולות. להפעלה נדרשים חיבור תואם ואישור נפרד בהגדרות הרכיב.",
             "Check the source iPad. Presses become locked proposals. Control requires a compatible connection and separate approval in the integration settings.",
           );
-      body.innerHTML = `${reasons[d.reason] ? `<p class="danger">${reasons[d.reason]}</p>` : ""}
+      body.innerHTML = `${captureNote || (reasons[d.reason] ? `<p class="danger">${reasons[d.reason]}</p>` : "")}
       ${selector}
       ${!live && selected ? `<div class="readings"><bdi>${t("פאנל", "Panel")} ${escape(this.origin.split(":")[0])} · ${t("מערכת", "System")} ${escape(this.origin.split(":")[1])}</bdi></div>` : ""}
       ${this.guideResults(d.guide)}
@@ -934,14 +1085,30 @@
         this.paint();
         return;
       }
-      if (op === "studio" || op === "live") {
+      if (op === "diagnostics") {
+        if (
+          this.c.webconsole &&
+          this.method === "direct" &&
+          !this.data.source &&
+          this.requiredOrigin()
+        )
+          return this.request("diagnostics");
+        return;
+      }
+      if (op === "direct" || op === "studio" || op === "live") {
+        if (
+          (op === "direct" && !this.c.webconsole) ||
+          (op === "live" && this.c.webconsole) ||
+          this.data.source
+        )
+          return;
         if (op === this.method) return;
         if (
           this.get("#paste")?.value &&
           !window.confirm(
             t(
-              "למחוק את הטקסט שהודבק ולעבור למשוב חי?",
-              "Clear pasted text and switch to live feedback?",
+              "למחוק את הטקסט שהודבק ולעבור לשיטת לימוד אחרת?",
+              "Discard the pasted text and switch learning methods?",
             ),
           )
         )

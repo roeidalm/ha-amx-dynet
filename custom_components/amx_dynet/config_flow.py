@@ -8,7 +8,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from . import batch, review, webconsole
+from . import batch, diagnostic_feed, review, webconsole
 from .studio import parse_notifications
 from .hub import DYNET_REFRESH_LIMIT
 from .backup import MAX_DEVICES
@@ -68,7 +68,7 @@ def panel_number(data):
 
 
 class WebSetup:
-    """The owner supplies one actual PUSH line. Only numeric coordinates persist."""
+    """Use one new press from Diagnostics or a manually supplied input address."""
 
     async def async_step_webconsole(self, user_input=None):
         errors = {}
@@ -78,27 +78,35 @@ class WebSetup:
                 host, port = endpoint(user_input["host"], "https" if secure else "http")
             except ValueError:
                 errors["host"] = "invalid_host"
-            try:
-                row = user_input["address"].strip()
-                if len(row) > 512 or "\n" in row or "\r" in row:
-                    raise ValueError
-                events, skipped = parse_notifications(row)
-                device, system, key = events[0]
-                if skipped or not key.startswith("channel "):
-                    raise ValueError
-            except ValueError:
-                errors["address"] = "invalid_push"
+            target = {}
+            row = user_input.get("address", "").strip()
+            if row:
+                try:
+                    if len(row) > 512 or "\n" in row or "\r" in row:
+                        raise ValueError
+                    events, skipped = parse_notifications(row)
+                    device, system, key = events[0]
+                    if skipped or not key.startswith("channel "):
+                        raise ValueError
+                    target = dict(device=device, system=system, probe=key)
+                except ValueError:
+                    errors["address"] = "invalid_push"
             if not errors:
+                self._paired = False
                 self._web_settings = dict(
                     mode=AMX,
                     transport="webconsole",
                     host=host,
                     port=port,
                     https=secure,
-                    device=device,
-                    system=system,
-                    probe=key,
+                    **target,
                 )
+                uid = f"webconsole-{host}:{port}"
+                if any(
+                    e.unique_id == uid
+                    for e in self.hass.config_entries.async_entries(DOMAIN)
+                ):
+                    return self.async_abort(reason="already_configured")
                 return await self._verify_web()
         return self._web_form(errors)
 
@@ -108,7 +116,7 @@ class WebSetup:
             data_schema=vol.Schema(
                 {
                     vol.Required("host"): str,
-                    vol.Required("address"): str,
+                    vol.Optional("address"): str,
                     vol.Optional("https", default=False): bool,
                 }
             ),
@@ -146,19 +154,94 @@ class WebSetup:
             errors=errors,
         )
 
+    def _web_failure(self, error, settings):
+        reason = str(error)
+        if reason == "web_basic":
+            return self._login_form({})
+        if reason == "web_auth" and "username" in settings:
+            return self._login_form({"base": reason})
+        return self._web_form({"base": reason})
+
+    async def async_step_web_pair(self, user_input=None):
+        """Collect a single new source after the user presses a known lamp."""
+        errors = {}
+        if user_input is not None:
+            settings = self._web_settings
+            try:
+                rows = await self.hass.async_add_executor_job(
+                    diagnostic_feed.fetch, settings
+                )
+            except webconsole.WebError as exc:
+                return self._web_failure(exc, settings)
+            # A repeated snapshot alone cannot identify the owner's new press.
+            candidates = {
+                row[2:] for row in rows if not row[1] and row not in self._web_prior
+            }
+            self._web_prior = set(rows)
+            if len(candidates) == 1:
+                device, system, key = candidates.pop()
+                self._web_settings = {
+                    **settings,
+                    "device": device,
+                    "system": system,
+                    "probe": key,
+                }
+                self._paired = True
+                self._web_prior.clear()
+                return await self.async_step_web_confirm()
+            errors["base"] = "web_multiple" if candidates else "web_no_press"
+        return self.async_show_form(
+            step_id="web_pair", data_schema=vol.Schema({}), errors=errors
+        )
+
+    async def async_step_web_confirm(self, user_input=None):
+        if user_input is not None:
+            return await self._verify_web()
+        settings = self._web_settings
+        _, port, channel = settings["probe"].split()
+        address = f"{settings['device']}:{port}:{settings['system']}"
+        return self.async_show_form(
+            step_id="web_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={"address": address, "channel": channel},
+        )
+
     async def _verify_web(self, **credentials):
         settings = {**self._web_settings, **credentials}
         try:
+            if "probe" not in settings:
+                rows = await self.hass.async_add_executor_job(
+                    diagnostic_feed.fetch, settings
+                )
+                self._web_prior = set(rows)
+                self._web_settings = settings
+                return await self.async_step_web_pair()
             await self.hass.async_add_executor_job(
                 webconsole.status, settings, settings["probe"]
             )
         except webconsole.WebError as exc:
-            reason = str(exc)
-            if reason == "web_basic":
-                return self._login_form({})
-            if reason == "web_auth" and credentials:
-                return self._login_form({"base": reason})
-            return self._web_form({"base": reason})
+            # Successful input detection is enough for a read-only learning entry.
+            # Keep it independent of permission to use the Emulate page.
+            if getattr(self, "_paired", False) and "probe" in settings:
+                self._control_error = (
+                    "web_auth" if str(exc) == "web_basic" else str(exc)
+                )
+                return await self.async_step_web_readonly()
+            return self._web_failure(exc, settings)
+        return await self._create_web(settings)
+
+    async def async_step_web_readonly(self, user_input=None):
+        if user_input is not None:
+            return await self._create_web(
+                {**self._web_settings, "diagnostics_only": True}
+            )
+        return self.async_show_form(
+            step_id="web_readonly",
+            data_schema=vol.Schema({}),
+            errors={"base": self._control_error},
+        )
+
+    async def _create_web(self, settings):
         uid = f"webconsole-{settings['host']}:{settings['port']}"
         title = f"AMX WebConsole · {settings['host']}"
         if isinstance(self, config_entries.ConfigFlow):
@@ -306,6 +389,7 @@ class Options(WebSetup, Management, config_entries.OptionsFlow):
         return self.mode == DYNET or (
             self.mode == AMX
             and "host" in self.config_entry.data
+            and not self.config_entry.data.get("diagnostics_only")
             and (
                 self.config_entry.options.get("panel")
                 or self.config_entry.data.get("transport") == "webconsole"
@@ -317,6 +401,8 @@ class Options(WebSetup, Management, config_entries.OptionsFlow):
             return self.async_abort(reason="no_options")
         self.initial = (self.config_entry.data, self.config_entry.options)
         items = ["select"]
+        if self.config_entry.data.get("diagnostics_only"):
+            items.insert(0, "web_enable")
         if self.can_map and self.config_entry.data.get("transport") != "webconsole":
             items.insert(0, "learn")
         if self.mode == AMX:
@@ -337,6 +423,59 @@ class Options(WebSetup, Management, config_entries.OptionsFlow):
             if "host" not in self.config_entry.data:
                 items.append("webconsole")
         return self.async_show_menu(step_id="init", menu_options=items)
+
+    def _can_verify(self):
+        hub = getattr(self.config_entry, "runtime_data", None)
+        return (
+            not self.stale
+            and self.config_entry.data.get("diagnostics_only")
+            and hub
+            and not hub._suspended
+            and not getattr(getattr(hub, "learning_session", None), "source", None)
+        )
+
+    async def async_step_web_enable(self, user_input=None):
+        """Check status explicitly, never enable a point as a side effect."""
+        if not self._can_verify():
+            return self.async_abort(reason="finish_learning")
+        errors = {}
+        if user_input is not None:
+            data = dict(self.config_entry.data)
+            data.pop("diagnostics_only")
+            if user_input.get("username") or user_input.get("password"):
+                if (
+                    not data["https"]
+                    or not user_input.get("username")
+                    or not user_input.get("password")
+                ):
+                    errors["base"] = "web_auth"
+                else:
+                    data.update(
+                        username=user_input["username"], password=user_input["password"]
+                    )
+            if not errors:
+                try:
+                    await self.hass.async_add_executor_job(
+                        webconsole.status, data, data["probe"]
+                    )
+                except webconsole.WebError as exc:
+                    errors["base"] = "web_auth" if str(exc) == "web_basic" else str(exc)
+                else:
+                    if not self._can_verify():
+                        return self.async_abort(reason="finish_learning")
+                    self.hass.config_entries.async_update_entry(
+                        self.config_entry, data=data
+                    )
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+        fields = {}
+        if self.config_entry.data["https"]:
+            fields[vol.Optional("username")] = vol.All(str, vol.Length(max=256))
+            fields[vol.Optional("password")] = selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            )
+        return self.async_show_form(
+            step_id="web_enable", data_schema=vol.Schema(fields), errors=errors
+        )
 
     async def async_step_read_levels(self, user_input=None):
         if user_input is not None:
