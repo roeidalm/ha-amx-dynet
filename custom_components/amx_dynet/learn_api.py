@@ -207,7 +207,7 @@ def _loaded(hass, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def learn(hass, connection, msg):
-    """The only external input is user-supplied Studio notification text."""
+    """The only external input is user-supplied WebConsole or Studio notification text."""
     entry = _loaded(hass, msg)
     if entry is None:
         connection.send_error(msg["id"], "stale", "Reload the connection.")

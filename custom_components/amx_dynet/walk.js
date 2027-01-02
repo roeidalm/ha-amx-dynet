@@ -10,11 +10,23 @@
     /^(?:Input +Status *: *)?(Push(?:ed)?|Released?)(?: *:)?(?: +(?:- *)?From)? *\[ *(1\d{4}) *: *(\d{1,5}) *: *(\d{1,5}) *\] *- *Channel +(\d{1,5})$/i;
   const level =
     /^Level +From *:? *\[ *(1\d{4}) *: *(\d{1,5}) *: *(\d{1,5}) *\] *- *Level +(\d{1,5})(?: +(?:- +)?Value(?: *[:=] *| +)[+-]?\d{1,10}(?:\.\d{1,10})?)?$/i;
+  // WebConsole firmware v3 fig. 42 / v4 fig. 54. The first field is the
+  // reporting device. A CHON or feedback row is never a push.
+  const webConsole =
+    /^(?:((?:\d{1,2}\/\d{1,2}\/\d{4} +)?\d{1,2}:\d{2}:\d{2}(?:\.\d{1,6})?) +)?(PUSH|RELEASE)\[ *(1\d{4}) *: *(\d{1,5}) *: *(\d{1,5}) *, *(\d{1,5}) *\]$/i;
   function inputs(raw) {
-    if (raw.length > MAX_BYTES || new TextEncoder().encode(raw).length > MAX_BYTES || raw.includes("\0"))
+    if (
+      raw.length > MAX_BYTES ||
+      new TextEncoder().encode(raw).length > MAX_BYTES ||
+      raw.includes("\0")
+    )
       throw Error("size");
-    const lines = [];
-    let omitted = 0;
+    const lines = [],
+      seen = new Set(),
+      keys = new Set(),
+      panels = new Set();
+    let omitted = 0,
+      bytes = 0;
     for (let line of raw.split(/\r\n?|\n/)) {
       line = line.trim().replaceAll("\t", " ");
       if (!line) continue;
@@ -22,17 +34,42 @@
         omitted++;
         continue;
       }
-      line = line.replace(prefix, "");
-      const b = button.exec(line),
-        v = level.exec(line);
-      if (b)
-        lines.push(
-          `${/^p/i.test(b[1]) ? "PUSH" : "RELEASE"} [${b[2]}:${b[3]}:${b[4]}] - Channel ${b[5]}`,
-        );
-      else if (v) lines.push(`Level From [${v[1]}:${v[2]}:${v[3]}] - Level ${v[4]}`);
-      else omitted++;
+      // Match WebConsole before removing a Studio line prefix. Do not
+      // recognize a partial event inside a different category of message.
+      const w = webConsole.exec(line);
+      const studio = line.replace(prefix, "");
+      const b = w ? w.slice(1) : button.exec(studio);
+      const v = !b && level.exec(studio);
+      if (!b && !v) {
+        omitted++;
+        continue;
+      }
+      const [device, port, system, number] = (b ? b.slice(2) : v.slice(1)).map(Number);
+      if (!port || port > 21 || !system || system > 65535 || !number || number > (b ? 3957 : 13)) {
+        omitted++;
+        continue;
+      }
+      const address = `[${device}:${port}:${system}]`;
+      const action = b ? (/^p/i.test(b[1]) ? "PUSH" : "RELEASE") : "Level From";
+      const row = `${action} ${address} - ${b ? "Channel" : "Level"} ${number}`;
+      if (w?.[1]) {
+        // Discard overlapping snapshots before dropping timestamps.
+        const id = w[1] + " " + row;
+        if (seen.has(id)) {
+          omitted++;
+          continue;
+        }
+        seen.add(id);
+      }
+      if (action !== "RELEASE") {
+        keys.add(row);
+        panels.add(device + ":" + system);
+      }
+      bytes += row.length + (lines.length ? 1 : 0);
+      if (bytes > MAX_BYTES) throw Error("size");
+      lines.push(row);
     }
-    return { text: lines.join("\n"), omitted };
+    return { text: lines.join("\n"), omitted, unique: keys.size, sources: panels.size };
   }
   const styles = `
     :host{display:contents}
@@ -50,6 +87,11 @@
     .chooser{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--surface);padding:4px;border-radius:11px;margin-bottom:17px}
     .chooser .current{background:var(--paper);color:var(--sea);box-shadow:0 1px 3px #09243717}
     p{font-size:15px;line-height:1.55}h3{font-size:18px;margin:0 0 5px}
+    .how{padding:1px 12px;border-radius:10px;background:var(--surface)}
+    .how ol{margin:3px 0 12px;padding-inline-start:23px;font-size:14px;line-height:1.55}
+    .how li+li{margin-top:6px}
+    .paste-label{display:block;margin:17px 0 3px;font-weight:600}
+    .readings:not(:empty){font-size:14px;border-radius:8px;font-weight:600;background:var(--tint);color:var(--sea);padding:8px 12px;margin:4px 0 9px}
     .controls{margin:12px 0 0}.controls button,.outlined{border:1px solid var(--fine)}
     .controls .primary{border-color:transparent}
     textarea{margin:4px 0;resize:vertical}
@@ -313,12 +355,12 @@
     }
     submit(raw) {
       try {
-        const { text, omitted } = inputs(raw);
-        if (!text) {
+        const { text, omitted, unique } = inputs(raw);
+        if (!unique) {
           this.warn(
             this.t(
-              "לא זוהו שורות קלט מתאימות ב־Notifications. בדקו את הדוגמה.",
-              "No supported Notifications input lines. Check the example.",
+              "לא זוהו אירועי קלט. בדקו את הדוגמה.",
+              "No supported inputs. Check the example.",
             ),
           );
           return;
@@ -395,7 +437,8 @@
           ? t("לחצו עכשיו", "Press now")
           : t("המתינו", "Wait");
       if (this.get(".stage")?.dataset.slot !== key) {
-        this.get(".body").innerHTML = `<section class="stage" data-slot="${key}" data-phase="${g.phase}">
+        this.get(".body").innerHTML =
+          `<section class="stage" data-slot="${key}" data-phase="${g.phase}">
           <div class="rail"><span class="prompt">${instruction}</span><span class="counter">${g.index + 1} ${t("מתוך", "of")} ${g.labels.length}</span></div>
           <div class="readout"><strong role="status"><bdi>${escape(current)}</bdi></strong><time dir="ltr"></time></div>
           <div class="upnext">${upcoming ? t("הבא בתור", "Next") + " · <bdi>" + escape(upcoming) + "</bdi>" : t("פעולה אחרונה בסבב", "Last action in this session")}</div></section>
@@ -451,6 +494,81 @@
       </section>`;
     }
 
+    inputPage(body, foot, chooser) {
+      const { t } = this;
+      const btn = this.btn.bind(this);
+      body.innerHTML =
+        chooser +
+        `
+        <h3>${t("לימוד דרך WebConsole", "Learn from WebConsole")}</h3>
+        <p>${t("פתחו את Diagnostics בבקר ובחרו את האייפד. לחצו פעם אחת על כל כפתור מוכר ובטוח בחדר. הלחיצות מפעילות את הבית.", "Open controller Diagnostics and select the iPad. Press each familiar, safe button in the room once. These presses operate the home.")}</p>
+        <details class="how"><summary>${t("איפה רואים את הלחיצות?", "Where do I see the presses?")}</summary>
+        <ol>
+          <li>${t("בכניסה מורשית לבקר פתחו", "Sign in to the controller and open")} <bdi dir="ltr">System → Manage System → Diagnostics → Edit</bdi>.</li>
+          <li>${t("רשמו את הבחירות הקיימות. בחרו את מספר המערכת ואת מספר האייפד בפועל. פורט 0 כולל את כל הפורטים באייפד.", "Note the existing settings. Enter the actual system number and iPad device ID. Port 0 covers all ports on that iPad.")}</li>
+          <li>${t("סמנו רק Input Channel Changes ולחצו Update. נסו כפתור אחד ובדקו שהופיעה שורת PUSH עם מספר האייפד.", "Select only Input Channel Changes and click Update. Try one button and check for PUSH with the iPad ID.")}</li>
+          <li>${t("המתינו לרענון אחרי הלחיצה האחרונה. העתיקו רק את שורות הסבב והחזירו את ההגדרות הקודמות בבקר.", "Wait for a refresh after the last press. Copy only this session’s rows and restore the controller’s previous settings.")}</li>
+        </ol></details>
+        <label for="paste" class="paste-label">${t("הדביקו כאן את שורות הסבב מ־Incoming Messages", "Paste this session’s Incoming Messages rows")}</label>
+        <textarea id="paste" rows="4" class="console" spellcheck="false" autocomplete="off" autocapitalize="off" dir="ltr" placeholder="09/13/2006 16:40:44.717 PUSH[11001:1:7,61]&#10;09/13/2006 16:40:44.815 RELEASE[11001:1:7,61]"></textarea>
+        <div class="readings" aria-live="polite" id="input-preview"></div>
+        <small>${t("אפשר להדביק כמה מקטעים ברצף עד 512 KiB. הדביקו רק אירועי קלט, בלי פרטי גישה.", "Paste one or more blocks in sequence, up to 512 KiB. Use only input events and exclude credentials.")}</small>
+        <input hidden type="file" id="file" accept=".txt,.log,text/plain">
+        <div class="controls">${btn("file", t("בחירת קובץ", "Choose file"))}${window.isSecureContext && typeof window.showOpenFilePicker === "function" ? btn("follow", t("מעקב אחר קובץ מתעדכן", "Follow a growing file")) : ""}</div>
+        <details><summary>${t("ייבוא מ־NetLinx Studio או Diagnostics", "Using NetLinx Studio or Diagnostics")}</summary>
+        <p>${t("פתחו Notifications עבור מערכת ופאנל האייפד בלבד בחיבור מורשה. אפשר להדביק גם שורות מהצורה", "In an authorized session, enable input Notifications for the iPad’s system and device only. You can also paste lines such as")} <bdi dir="ltr">PUSH [11001:1:7] - Channel 61</bdi>.</p>
+        <p>${t("אם התוכנה מוסיפה שורות לקובץ, בחרו אותו למעקב לפני הלחיצות. המעקב קורא רק את התוספות כל עוד החלון פתוח. אפשר גם להדביק בסוף.", "If the program appends notifications to a file, follow it before pressing any buttons. Only new lines are used while this view is open. You can also paste at the end.")}</p></details>`;
+      foot.innerHTML = `<small class="footerNote">${t("הזיהוי מכין הצעות ללא הפעלת מכשירים.", "Review proposals without sending commands.")}</small>${btn("parse", t("זיהוי לחיצות", "Find inputs"), "primary", true)}`;
+      const field = this.get("#paste");
+      field.oninput = () => this.previewInputs();
+      field.onpaste = (event) => {
+        // Pasting successive snapshots at the end must not merge two lines.
+        const at = field.selectionStart;
+        const block = event.clipboardData?.getData("text/plain");
+        if (
+          !block ||
+          !at ||
+          at !== field.value.length ||
+          field.value.endsWith("\n") ||
+          /^[\r\n]/.test(block)
+        )
+          return;
+        event.preventDefault();
+        if (block.length + at + 1 > MAX_BYTES) return this.fileError();
+        field.setRangeText("\n" + block, at, at, "end");
+        this.previewInputs();
+      };
+    }
+    previewInputs() {
+      const { t } = this;
+      const preview = this.get("#input-preview");
+      const value = this.get("#paste").value;
+      const parse = this.get('[data-do="parse"]');
+      this.warn();
+      preview.textContent = "";
+      parse.disabled = true;
+      if (!value.trim()) return;
+      try {
+        const { unique, sources, omitted } = inputs(value);
+        if (!unique) {
+          this.warn(
+            t(
+              "לא זוהתה לחיצה. בדקו שמופיעות שורות PUSH מלאות עם מספר האייפד.",
+              "No inputs found. Check for complete PUSH rows with the iPad device ID.",
+            ),
+          );
+          return;
+        }
+        parse.disabled = false;
+        const details = [t("כתובות שונות", "Distinct addresses") + " · " + unique];
+        if (sources > 1) details.push(t("מקורות", "Sources") + " · " + sources);
+        if (omitted) details.push(t("שורות שדולגו", "Rows skipped") + " · " + omitted);
+        preview.textContent = details.join("   /   ");
+      } catch {
+        this.fileError();
+      }
+    }
+
     paint() {
       const { data: d, t, escape } = this;
       const btn = this.btn.bind(this);
@@ -463,21 +581,10 @@
         this.method ??= amx ? "studio" : "live";
         const studio = this.method === "studio";
         let chooser = amx
-          ? `<div class="chooser">${btn("studio", "NetLinx Studio", studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
+          ? `<div class="chooser">${btn("studio", t("לחיצות מהאייפד", "iPad buttons"), studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
           : "";
         if (studio) {
-          body.innerHTML =
-            chooser +
-            `<h3>${t("לימוד כפתורים מהאייפד", "Learn iPad buttons")}</h3>
-          <p>${t("ב־Studio פתחו Notifications עבור הפאנל של האייפד. עברו פעם אחת על הכפתורים המוכרים והבטוחים לבדיקה. בסיום הדביקו כאן את שורות הקלט או בחרו קובץ טקסט.", "In Studio, open Notifications for the iPad panel. Press each known, safe control once. Then paste the input rows below or choose a text file.")}</p>
-          <textarea id="paste" rows="4" class="console" spellcheck="false" aria-label="Notifications" placeholder="PUSH [11001:1:7] - Channel 61&#10;RELEASE [11001:1:7] - Channel 61"></textarea>
-          <small>${t("השתמשו רק בפלט מורשה של הכפתורים והערכים, בלי סיסמאות. עד 512 KiB.", "Use authorized button and level notifications only. Exclude credentials. Limit 512 KiB.")}</small>
-          <input hidden type="file" id="file" accept=".txt,.log,text/plain">
-          <div class="controls">${btn("file", t("בחירת קובץ", "Choose file"))}${window.isSecureContext && typeof window.showOpenFilePicker === "function" ? btn("follow", t("מעקב אחר קובץ מתעדכן", "Follow a growing file")) : ""}</div>
-          <details><summary>${t("מה צריך ב־Studio?", "What to select in Studio")}</summary>
-          <p>${t("בחיבור מורשה ל־NetLinx Studio בחרו ב־Diagnostics את אפשרויות ההתראות. בחרו את Device ID של האייפד ואת מספר המערכת בפועל. הפעילו התראות קלט לפאנל הזה בלבד. הכתובות בדוגמה להמחשה בלבד.", "In an authorized NetLinx Studio connection, open Diagnostics and the notification options. Select the iPad Device ID and actual system number. Enable input notifications for this panel only. Example addresses are illustrative.")}</p>
-          <p>${t("אם הגרסה כותבת ברצף לקובץ טקסט אפשר לבחור אותו לפני הלחיצות. המעקב קורא רק תוספות חדשות כל עוד החלון פתוח. אם אין תמיכה במעקב, הדביקו את הרשימה בסוף.", "If Studio appends notifications to a text file, select it before pressing buttons. Only new additions are considered while this window stays open. Otherwise paste the list at the end.")}</p></details>`;
-          foot.innerHTML = `<small class="footerNote">${t("אפשר לייבא גם בהכנה ללא בקר.", "Also available for offline plans.")}</small>${btn("parse", t("זיהוי לחיצות", "Find inputs"), "primary")}`;
+          this.inputPage(body, foot, chooser);
         } else {
           body.innerHTML =
             chooser +
@@ -485,7 +592,7 @@
           <p>${t("בחרו לימוד לפי שמות כדי לקבל הנחיות לפי רשימת האייפד. בסבב חופשי לחצו על פעולה מוכרת אחת בכל פעם במרווח של כשתי שניות.", "Learn by name follows your iPad checklist. For a free session, use one known action at a time about two seconds apart.")}</p>
           <div class="strip"><strong>${t("חיווי בלבד", "Feedback only")}</strong><small>${t("נקלט רק מה שמגיע לחיבור הזה. משוב אינו מוכיח מה הייתה כתובת הלחיצה. גם פעולות אחרות בבית עשויות להופיע.", "Only reports delivered to this connection appear. A report cannot prove which button was pressed. Other activity may appear.")}</small></div>
           ${demo ? `<p>${t("בהדגמה תוכלו לדמות משוב בלחיצה. אין חיבור לבית.", "Use the sample button to simulate reports. No home connection.")}</p>` : ""}
-          ${!d.available ? `<p>${amx ? t("נדרש חיבור פעיל עם מספר פאנל נפרד שהוקצה ל־HA. אפשר לייבא מ־Studio גם בלי חיבור.", "Use an active connection with an ID assigned to HA, or import Studio events offline.") : t("נדרש חיבור ישיר פעיל לשער DyNet.", "An active direct DyNet connection is required.")}</p>` : ""}`;
+          ${!d.available ? `<p>${amx ? t("נדרש חיבור פעיל עם מספר פאנל נפרד שהוקצה ל־HA. אפשר לייבא לחיצות גם בלי חיבור.", "Use an active connection with an ID assigned to HA, or import button presses offline.") : t("נדרש חיבור ישיר פעיל לשער DyNet.", "An active direct DyNet connection is required.")}</p>` : ""}`;
           foot.innerHTML = `<small class="footerNote">${t("עד 20 דקות או 4,096 אירועים", "Up to 20 minutes or 4,096 events")}</small>${btn("start", t("סבב חופשי", "Free session"), "outlined", !d.available)}${btn("agenda", t("לימוד לפי שמות", "Learn by name"), "primary", !d.available)}`;
         }
         return;
@@ -522,7 +629,10 @@
       const selected = d.origins[this.origin];
       const reasons = {
         timeout: t("זמן הלימוד הסתיים.", "Time limit reached."),
-        full: t("הסבב התמלא. המשיכו בסבב חדש.", "Session limit reached. Continue in a new session."),
+        full: t(
+          "הסבב התמלא. המשיכו בסבב חדש.",
+          "Session limit reached. Continue in a new session.",
+        ),
         disconnected: t(
           "החיבור נותק. מוצג מה שנקלט לפני הניתוק.",
           "Disconnected. Showing earlier reports.",
@@ -550,11 +660,12 @@
             "Nearby reports may include multiple actions. Addresses will be stored as sensors only.",
           )
         : t(
-            "מספר הפאנל מסנן את הרשימה בלבד. לחיצות יישמרו כהצעות נעולות וערכים כחיישנים. יש לוודא שהתוכנית ממפה גם את הפאנל של HA.",
-            "The source ID only filters the list. Pushes become disabled button proposals, levels become sensors. Verify the HA panel mapping separately.",
+            "בדקו שזה האייפד הנכון. הלחיצות יישמרו כהצעות נעולות. השליטה דורשת פאנל נפרד שהבקר מזהה ואישור בהגדרות הרכיב.",
+            "Check the source iPad. Pushes become locked proposals. Control requires a separate panel supported by the master program and approval in the integration settings.",
           );
       body.innerHTML = `${reasons[d.reason] ? `<p class="danger">${reasons[d.reason]}</p>` : ""}
       ${selector}
+      ${!live && selected ? `<div class="readings"><bdi>${t("פאנל", "Panel")} ${escape(this.origin.split(":")[0])} · ${t("מערכת", "System")} ${escape(this.origin.split(":")[1])}</bdi></div>` : ""}
       ${this.guideResults(d.guide)}
       <div class="totals"><strong>${t("אירועים", "Events")} ${d.events}</strong>${d.skipped ? t("דולגו", "Skipped") + " " + d.skipped : ""}${selected ? " · " + t("כתובות חדשות", "New addresses") + " " + fresh.length + " · " + t("קיימות", "Existing") + " " + (this.rows.length - fresh.length) : ""}</div>
       <small>${description}</small>
@@ -573,7 +684,7 @@
       `
       }
       ${fresh.length ? `<p class="mini"><label class="mini"><input id="all" type="checkbox" checked>${t("בחירת כל החדשות", "Select all new")}</label></p>` : ""}
-      ${offers.length ? `<p class="summary">${t("זוהו לחיצות בכתובות של חיישנים קיימים. אפשר לסמן אותם כדי להוסיף הצעות לכפתורים נעולים. השמות והחדרים יישמרו. סימוני בדיקה וקישורים קודמים של המיפוי ידרשו בדיקה חוזרת.", "Studio detected pushes on existing sensor addresses. Select them to add locked button proposals. Names and rooms are preserved. Recheck related test marks and links.")}</p>` : ""}
+      ${offers.length ? `<p class="summary">${t("זוהו לחיצות בכתובות של חיישנים קיימים. אפשר לסמן אותם כדי להוסיף הצעות לכפתורים נעולים. השמות והחדרים יישמרו. סימוני בדיקה וקישורים קודמים של המיפוי ידרשו בדיקה חוזרת.", "Pushes were detected on existing sensor addresses. Select them to add locked button proposals. Names and rooms are preserved. Recheck related test marks and links.")}</p>` : ""}
       ${keepList ? `<label class="mini checklist"><input type="checkbox" id="checklist" checked>${t("לשמור את כל שמות הסבב ברשימת האייפד, כולל החוסרים", "Keep all names on the iPad checklist, including unresolved actions")}</label>` : ""}
       <div class="sheet">${this.rows
         .map((row, i) => {
@@ -698,8 +809,10 @@
         const text = await this.decode(file);
         if (this.follow !== f || !this.isConnected) return;
         if (!text.startsWith(f.previous) || text.includes("\0")) throw Error();
+        const raw = text.slice(f.first.length);
+        inputs(raw); // Validate the expanded size before replacing the last good block.
         f.previous = text;
-        f.raw = text.slice(f.first.length);
+        f.raw = raw;
       } catch {
         stopped = true;
       }
@@ -711,6 +824,7 @@
         const valid = inputs(f.raw).text;
         if (stopped) {
           this.get("#paste").value = valid;
+          if (this.root) this.previewInputs();
           this.warn(
             this.t(
               "המעקב נעצר. הקובץ השתנה, עבר את המגבלה או אינו נגיש. בדקו את שורות הקלט שנשמרו.",
@@ -720,10 +834,8 @@
         } else this.submit(f.raw);
         return;
       }
-      const n = inputs(f.raw)
-        .text.split("\n")
-        .filter((s) => s && !s.startsWith("RELEASE")).length;
-      this.get("#progress").textContent = this.t("שורות קלט חדשות", "New input rows") + " · " + n;
+      const n = inputs(f.raw).unique;
+      this.get("#progress").textContent = this.t("כתובות שונות", "Distinct addresses") + " · " + n;
       this.timer = setTimeout(() => this.readChanges(false), 1300);
     }
     handle(op) {
@@ -777,7 +889,8 @@
           !labels.length ||
           labels.length > 120 ||
           labels.some((name) => name.length > 75) ||
-          new Set(labels.map((name) => name.replace(/\s+/g, " ").toLowerCase())).size !== labels.length
+          new Set(labels.map((name) => name.replace(/\s+/g, " ").toLowerCase())).size !==
+            labels.length
         ) {
           this.warn(
             t(

@@ -129,7 +129,7 @@ class Panel:
                 f"HA-{self.device}".encode(),
                 0x290 + bool(index),
             )
-            payload = prefix + b"v0.6.0\0" + name + b"\0Home Assistant\0" + self.addr
+            payload = prefix + b"v0.7.0\0" + name + b"\0Home Assistant\0" + self.addr
             result.append(self._out(0x97, 0, payload, 2 if index else 18))
         return result
 

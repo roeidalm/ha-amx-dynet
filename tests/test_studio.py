@@ -1,4 +1,4 @@
-"""Offline NetLinx Studio Notifications samples, no Home Assistant required."""
+"""Offline NetLinx Studio and WebConsole examples."""
 
 import importlib
 from pathlib import Path
@@ -15,6 +15,79 @@ parse = importlib.import_module(f"{package.__name__}.studio").parse_notification
 PUSH = "Input Status:Pushed [11001:1:7] - Channel 61"
 RELEASE = "Input Status:Released [11001:1:7] - Channel 61"
 FIRST = (11001, 7, "channel 1 61")
+
+
+class WebConsoleTests(unittest.TestCase):
+    def test_published_example_and_overlapping_snapshots(self):
+        text = (ROOT / "examples/webconsole-demo.txt").read_text()
+        expected = [FIRST, (11001, 7, "channel 2 62"), FIRST]
+        self.assertEqual(parse(text), (expected, 0))
+        self.assertEqual(parse(text + "\n" + text), (expected, 6))
+
+    def test_numeric_identity_and_stale_release(self):
+        text = """9/3/2006 6:10:00.1 PUSH[11001:1:7,61]
+9/3/2006 6:10:00.1 RELEASE[11001:1:7,61]
+9/3/2006 6:10:00.1 push[ 11001 : 01 : 07 , 061 ]
+6:10:00.123456 PUSH[11001:1:7,61]
+9/3/2006 6:10:00.1 release[11001:1:7,61]
+6:10:01 PUSH[11001:1:7,61]
+"""
+        self.assertEqual(parse(text), ([FIRST, FIRST], 3))
+
+    def test_holds_and_sources_across_formats(self):
+        stamp = "09/13/2006 16:40:44.717\t"
+        text = "\r\n".join(
+            [
+                stamp + "PUSH[11001:1:7,61]",
+                stamp + "PUSH[11001:1:8,61]",
+                stamp + "PUSH[19999:21:65535,3957]",
+                PUSH,
+                "RELEASE[11001:1:7,61]",
+                PUSH,
+                RELEASE,
+                "PUSH[11001:1:7,61]",
+                "RELEASE[11001:1:7,61]",
+                "PUSH[11001:1:7,61]",
+            ]
+        )
+        self.assertEqual(
+            parse("\ufeff" + text),
+            (
+                [
+                    FIRST,
+                    (11001, 8, "channel 1 61"),
+                    (19999, 65535, "channel 21 3957"),
+                    FIRST,
+                    FIRST,
+                    FIRST,
+                ],
+                1,
+            ),
+        )
+
+    def test_only_explicit_panel_button_lines(self):
+        ignored = [
+            "09/13/2006 16:40:44.717 PUSH[0:1:2,255]",
+            "PUSH[9999:1:7,61]",
+            "PUSH[20000:1:7,61]",
+            "PUSH[11001:22:7,61]",
+            "PUSH[11001:1:0,61]",
+            "PUSH[11001:1:65536,61]",
+            "PUSH[11001:1:7,0]",
+            "PUSH[11001:1:7,3958]",
+            "PUSH[11001:1:7,６１]",
+            "Channel Feedback PUSH[11001:1:7,61]",
+            "16:40:44.717 CHON[11001:1:7,61]",
+            "LEVEL[11001:1:7,1]",
+            "PUSH[11001:1:7,61] extra",
+            "PUSH[11001:1:7,61] RELEASE[11001:1:7,61]",
+            "09/13/2006 PUSH[11001:1:7,61]",
+            "16:40:44.1234567 PUSH[11001:1:7,61]",
+            "Line 2 (16:40:44):: PUSH[11001:1:7,61]",
+        ]
+        self.assertEqual(parse("\n".join([*ignored, PUSH])), ([FIRST], len(ignored)))
+        with self.assertRaisesRegex(ValueError, "^invalid_notifications$"):
+            parse("\n".join([*ignored, "16:40:44 RELEASE[11001:1:7,61]"]))
 
 
 class StudioTests(unittest.TestCase):

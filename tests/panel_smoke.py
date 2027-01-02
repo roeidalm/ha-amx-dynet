@@ -6,6 +6,7 @@ import tempfile
 import traceback
 import logging
 from pathlib import Path
+from struct import pack
 import sys
 from unittest.mock import patch
 
@@ -327,8 +328,76 @@ Unrecognized fixture line
     print("Studio existing-indicator offer, source isolation and repeat guard PASS")
 
 
+async def webconsole_walk(hass, learn, setup, accepted):
+    """Import iPad events, approve one address and press it from HA's own panel."""
+    from custom_components.amx_dynet import icsp
+
+    def master(op, data):
+        raw = (
+            icsp.HEADER.pack(2, 19 + len(data), 2, 0, 1, 11007, 1, 7, 0, 1, 15, 1, op)
+            + data
+        )
+        return raw + bytes([sum(raw) % 256])
+
+    entry = await setup("amx", host="192.168.1.8", panel="11007")
+    reader, writer = await accepted.get()
+    try:
+        hello = master(0x97, pack(">HH", 0, 7) + bytes(26))
+        writer.write(hello + hello + master(0x501, pack(">HH", 11007, 7)))
+        for op in (0x97, 0x97, 0x90, 0x91, 0x92, 0x93, 0x94, 0x98, 0x581):
+            check((await icsp.receive(reader)).opcode == op, "AMX fixture session")
+
+        text = """09/13/2006 16:40:44.717 PUSH[11001:2:7,62]
+09/13/2006 16:40:44.815 RELEASE[11001:2:7,62]
+09/13/2006 16:40:44.717 PUSH[11001:2:7,62]
+09/13/2006 16:40:45.003 CHON[11001:2:7,90]
+09/13/2006 16:40:45.415 PUSH[11001:2:7,91] junk"""
+        view = await learn(entry, "import", await learn(entry), text=text)
+        key, button = "channel 2 62", "button.amx_dynet_amx_channel_2_62"
+        check(
+            view["events"] == 1
+            and view["skipped"] == 3
+            and view["origins"]["11001:7"]["rows"][0]["key"] == key,
+            "WebConsole deduplication, output and malformed input filtering",
+        )
+        await learn(entry, "save", view, origin="11001:7", names={key: "מנורה"})
+        await hass.async_block_till_done()
+        check(
+            entry.runtime_data.points[key]["proposal"] == {"type": "button"}
+            and entry.runtime_data.points[key]["type"] == "indicator"
+            and not hass.states.get(button),
+            "saved WebConsole actions require approval",
+        )
+        options = hass.config_entries.options
+        fid = (await options.async_init(entry.entry_id))["flow_id"]
+        await options.async_configure(fid, {"next_step_id": "enable"})
+        await options.async_configure(fid, {"signals": [key], "approve": True})
+        await hass.async_block_till_done()
+        check(hass.states.get(button) is not None, "approved button exists")
+        try:
+            await asyncio.wait_for(reader.read(1), 0.1)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("learning or approval sent a command")
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button}, blocking=True
+        )
+        for op in (0x84, 0x85):
+            frame = await icsp.receive(reader)
+            check(
+                frame.opcode == op and frame.data == pack(">4H", 11007, 2, 7, 62),
+                "press and release use the assigned HA panel",
+            )
+    finally:
+        check(await hass.config_entries.async_unload(entry.entry_id), "unload AMX")
+        writer.close()
+        await writer.wait_closed()
+    print("WebConsole import, read-only save, approval and loopback HA button PASS")
+
+
 async def live_walk(hass, learn, setup):
-    """Feed an actual HA hub from a DyNet peer confined to loopback."""
+    """Feed actual HA hubs from AMX and DyNet peers confined to loopback."""
     accepted = asyncio.Queue()
     server = await asyncio.start_server(
         lambda r, w: accepted.put_nowait((r, w)), "127.0.0.1", 0
@@ -336,13 +405,17 @@ async def live_walk(hass, learn, setup):
     connect = asyncio.open_connection
 
     async def local_peer(host, port):
-        check((host, port) == ("192.168.1.9", 12345), "fixture destination")
+        check(
+            (host, port) in (("192.168.1.8", 1319), ("192.168.1.9", 12345)),
+            "fixture destination",
+        )
         return await connect("127.0.0.1", server.sockets[0].getsockname()[1])
 
     async with server:
         with patch(
             "custom_components.amx_dynet.hub.asyncio.open_connection", local_peer
         ):
+            await webconsole_walk(hass, learn, setup, accepted)
             dy = await setup("dynet", host="192.168.1.9")
             reader, writer = await accepted.get()
 

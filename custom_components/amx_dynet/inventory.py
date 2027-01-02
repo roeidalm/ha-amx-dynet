@@ -54,7 +54,7 @@ def role(source, key):
 
 
 def offer_button(source, key, item):
-    """Only a Studio push can add a locked proposal to an existing indicator."""
+    """Only an explicit input push can add a locked proposal to an existing indicator."""
     if (
         source != "studio"
         or not isinstance(key, str)

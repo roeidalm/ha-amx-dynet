@@ -73,3 +73,80 @@ test("follow only appended input and stop if the selected file is replaced", asy
     } else assert.equal(ui.call.params.text, next);
   }
 });
+
+const sample = require("node:fs")
+  .readFileSync(require("node:path").join(__dirname, "../examples/webconsole-demo.txt"), "utf8")
+  .trim();
+
+test("WebConsole snapshots are deduplicated before stripping timestamps, preserving later actions", () => {
+  const ui = context();
+  const [first, up, second, up2, again, up3] = sample.split("\n");
+  ui.submit([first, up, second, up2, second, up2, again, up3].join("\r\n"));
+  const another = push.replace("1:7", "2:7").replace("61", "62");
+  assert.deepEqual(ui.call.params, {
+    text: [push, release, another, another.replace("PUSH", "RELEASE"), push, release].join("\n"),
+    omitted: 2,
+  });
+});
+
+test("preserve source identity and distinguish input from feedback", () => {
+  const ui = context();
+  const wrong = [
+    "09/13/2006 16:40:44.717 CHON[11001:1:7,61]",
+    "09/13/2006 16:40:44.717 PUSH[0:1:2,255]",
+    "PUSH[11001:22:7,61]",
+    "PUSH[11001:0:7,61]",
+    "PUSH[11001:1:0,61]",
+    "PUSH[11001:1:65536,61]",
+    "PUSH[11001:1:7,3958]",
+    "PUSH[11001:1:7,0]",
+    "Line 1 (10:12:12):: PUSH[11001:1:7,61]",
+    "Command: PUSH[11001:1:7,61]",
+    "PUSH[11001:1:7,61] private",
+    "Input Status:PUSH[11001:1:7,61]",
+    "PUSH[11001:1:7,61",
+    "PUSH[11001:1:7,６１]",
+  ];
+  ui.submit([...wrong, "RELEASE[11001:1:7,61]"].join("\n"));
+  assert.equal(ui.call, undefined);
+  ui.submit(
+    [
+      ...wrong,
+      "PUSH[11001:1:7,61]",
+      "1:12:12.004 push[ 11001 : 01 : 0008 , 061 ]",
+      "1:12:12.004 PUSH[11001:1:8,61]",
+      "1:12:12.004 PUSH[11002:1:8,61]",
+    ].join("\n"),
+  );
+  assert.deepEqual(ui.call.params, {
+    text: [push, push.replace(":7]", ":8]"), push.replace("11001:1:7", "11002:1:8")].join("\n"),
+    omitted: wrong.length + 1,
+  });
+});
+
+test("WebConsole preview is local, counts distinct addresses and sources and blocks empty sessions", () => {
+  const ui = context();
+  const input = {},
+    status = {},
+    submit = {};
+  ui.get = (s) => (s === "#paste" ? input : s === "#input-preview" ? status : submit);
+  input.value = sample + "\nPUSH[11002:2:7,62]\nCHON[11001:1:7,61]";
+  ui.previewInputs();
+  assert.equal(submit.disabled, false);
+  assert.equal(
+    status.textContent,
+    "Distinct addresses · 3   /   Sources · 2   /   Rows skipped · 1",
+  );
+  assert.equal(ui.call, undefined);
+  for (const value of [
+    "",
+    "RELEASE[11001:1:7,61]",
+    "a".repeat(524289),
+    "PUSH[11001:1:1,1]\n".repeat(24000),
+  ]) {
+    input.value = value;
+    ui.previewInputs();
+    assert.equal(submit.disabled, true);
+    assert.equal(status.textContent, "");
+  }
+});

@@ -6,11 +6,13 @@ Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.6.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.7.0.zip` into your HA configuration folder.
 
 For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv), TPanel XML pages or a sanitized NetLinx source file (.axs or .axi). Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
 
-**Learn a whole room.** In the admin sidebar open **AMX & DyNet → Learn**. For actual AMX input events, use authorized NetLinx Studio Notifications filtered to the existing panel. Paste the input lines once after pressing the known buttons or select a text file. When supported, start following an append-only text file before pressing buttons. This works with an offline AMX entry. For an active AMX or direct DyNet connection, **Live feedback** can collect incoming reports without Studio. Live reports create sensors only. Review new addresses in first-seen order, optionally supply names in bulk and save once. Control always requires a separate review. [Procedure and limits](TECHNICAL.md#continuous-learning).
+**Learn the iPad buttons without Studio.** Open **AMX & DyNet → Learn → iPad buttons** on an AMX entry. With authorized access to the NI WebConsole, open **System → Manage System → Diagnostics → Edit**. Note the current options. Select the iPad's actual system and device, port 0 for all its ports, and **Input Channel Changes** only. After **Update**, try one safe button. Check for a PUSH row from that iPad. Press the remaining safe buttons, wait for the next refresh, copy this run's **Incoming Messages** into HA and restore the previous diagnostic options. The iPad still operates the home. Check the source, name addresses in first-seen order and save the locked proposals. Before enabling reviewed controls, verify the program accepts the same port and channel from a separate panel assigned to HA. [Procedure, example and limits](TECHNICAL.md#webconsole-input-events).
+
+**Other sources.** The same input also accepts authorized Studio Notifications. You can import text or follow a growing log file in supported browsers. Both imports work on an offline AMX entry. On an active AMX or direct DyNet connection, use **Live feedback** to collect incoming reports as sensors.
 
 **Learn by name.** Choose Live feedback → Learn by name. Check your action list, then follow the four-second prompts on a second screen while operating the iPad. Wait two seconds between prompts. A missing action leaves a gap in its own step. Only a distinct changed signal can suggest a sensor name. Confirm the suggestions before saving. The demo supports a simulated report button.
 
@@ -20,7 +22,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ## התקנה ובדיקה בעברית
 
-רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.6.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
+רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.7.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -44,7 +46,22 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ## לימוד רציף מהאייפד
 
-פתחו את **AMX & DyNet** בסרגל הצד כמנהל, בחרו את החיבור המתאים ולחצו על **לימוד רציף**. יש שני מקורות שונים למידע.
+פתחו את **AMX & DyNet** בסרגל הצד כמנהל, בחרו את החיבור המתאים ולחצו על **לימוד רציף**. בלשונית **לחיצות מהאייפד** לומדים כתובות הפעלה וב־**משוב חי** לומדים חיישנים.
+
+### לימוד כפתורים דרך WebConsole בלי Studio
+
+אפשר להכין מיפויים גם ברשומת AMX שעדיין לא חוברה לבקר. ללימוד מהבית נדרשת גישה מורשית למסך האבחון של הבקר. אין צורך לשנות את פרופיל האייפד או את הרישיון.
+
+1. פתחו בדפדפן את ה־WebConsole של הבקר. בחרו **System → Manage System → Diagnostics → Edit** ורשמו את ההגדרות הקיימות. בחרו את מספר המערכת בפועל ואת מספר ה־Device של האייפד. פורט 0 כולל את כל הפורטים של האייפד. השאירו את המספרים של המערכת והמכשיר שונים מאפס.
+2. בחרו **Input Channel Changes** בלבד ולחצו **Update**. לחצו פעם אחת על כפתור תאורה מוכר. המתינו לרענון ובדקו שב־**Incoming Messages** מופיעה שורת `PUSH` עם מספר האייפד. אם חסרה שורה, בדקו את בחירת הפאנל וההרשאות לפני שממשיכים.
+3. עברו על הכפתורים בחדר בסדר מוכר. האייפד מפעיל את הבית בזמן הלימוד. דלגו על כל פעולה שעלולה לסכן אדם או רכוש. המתינו לרענון בסוף והעתיקו את השורות החדשות. החזירו את הגדרות האבחון הקודמות.
+4. ב־HA בחרו **לימוד רציף ← לחיצות מהאייפד** והדביקו את השורות. אם חלון הבקר מתמלא, הדביקו מקטעים לפי הסדר בתחתית התיבה. אירועים חופפים עם אותה חותמת זמן ואותה כתובת נספרים פעם אחת. מספר הכתובות השונות יופיע מיד.
+5. לחצו **זיהוי לחיצות**. בדקו את מספר הפאנל והמערכת. אפשר לתת שמות בבת אחת תחת **שמות לפי סדר הלחיצות**, שם לכל כתובת חדשה לפי הפעם הראשונה שהופיעה. בדקו את השמות ובחרו **שמירה לקריאה בלבד**. לחיצה שנקלטה על כתובת של חיווי קיים מאפשרת להוסיף לה הצעת כפתור במפורש.
+6. להפעלה נדרש חיבור פעיל עם מספר פאנל משלו שהוקצה ל־HA. ודאו שתוכנית הבקר מקבלת את הפורט והערוץ האלה גם ממנו. בהגדרות האינטגרציה בחרו **אישור פעולות שהוכנו**. התחילו בפעולה אחת שנבדקה ואמתו את התוצאה לפני שתאשרו אחרות. אין להשתמש במספר האייפד עבור HA.
+
+**תרגול ללא בקר** ברשומת AMX זמנית עם שדות ריקים, טענו את [קובץ הדוגמה](examples/webconsole-demo.txt). צפו לשלוש לחיצות בשתי כתובות שונות. לחצו על ניקוי הסבב. אל תחברו את רשומת התרגול לבית.
+
+הקלט מכיל כתובות ללא שמות. מסכים מקומיים, לחיצה ארוכה, סליידרים, מחרוזות ופקודות מרובות שלבים דורשים בדיקה נפרדת. אין להסיק מהכתובת לבדה איזו פעולה תתבצע. [מדריך AMX לקושחה 3](https://adn.harmanpro.com/site_elements/resources/15023_1535127569/NetLinxControllers.WebConsole-ProgrammingGuide.FMv3_original.pdf#page=44) · [מדריך לקושחה 4](https://adn.harmanpro.com/site_elements/resources/15024_1535127654/NetLinxControllers.WebConsole-ProgrammingGuide.FMv4_original.pdf#page=49)
 
 ### לחיצות דרך NetLinx Studio
 

@@ -1,7 +1,7 @@
-"""Offline recognition of a narrow subset of NetLinx Studio Notifications.
+"""Offline recognition of NetLinx WebConsole and Studio panel inputs.
 
-A record identifies the source panel and signal, not a verified command for
-a different panel. Keep neither timestamps, levels nor the original text.
+A record identifies the source panel and signal. Control on a different
+panel needs separate verification. Only addresses leave this parser.
 """
 
 from io import StringIO
@@ -19,9 +19,17 @@ _PREFIX = (
     r"(?:[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4} +)?"
     r"\([0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]{1,6})?(?: [AP]M)?\) *:: *)?"
 )
-_ADDRESS = (
+_DPS = (
     r"\[ *(?P<device>1[0-9]{4}) *: *(?P<port>[0-9]{1,5}) *: *"
-    r"(?P<system>[0-9]{1,5}) *\] *- *"
+    r"(?P<system>[0-9]{1,5}) *"
+)
+_ADDRESS = _DPS + r"\] *- *"
+# NI WebConsole, Incoming Messages (firmware v3 fig. 42 / v4 fig. 54).
+_WEBCONSOLE = re.compile(
+    r"(?:(?P<stamp>(?:[0-9]{1,2}/[0-9]{1,2}/[0-9]{4} +)?"
+    r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?) +)?"
+    r"(?P<action>PUSH|RELEASE)" + _DPS + r", *(?P<number>[0-9]{1,5}) *\]",
+    re.IGNORECASE | re.ASCII,
 )
 _BUTTON = re.compile(
     _PREFIX
@@ -57,6 +65,7 @@ def parse_notifications(text: str) -> tuple[list[tuple[int, int, str]], int]:
         raise ValueError("invalid_notifications") from None
 
     held = set()
+    seen = set()
     events = []
     skipped = 0
     for raw in StringIO(text.removeprefix("\ufeff"), newline=None):
@@ -64,11 +73,13 @@ def parse_notifications(text: str) -> tuple[list[tuple[int, int, str]], int]:
         if not line:
             continue
         if len(line) > 512 or not (
-            match := _BUTTON.fullmatch(line) or _LEVEL.fullmatch(line)
+            match := _WEBCONSOLE.fullmatch(line)
+            or _BUTTON.fullmatch(line)
+            or _LEVEL.fullmatch(line)
         ):
             skipped += 1
             continue
-        kind = "channel" if match.re is _BUTTON else "level"
+        kind = "level" if match.re is _LEVEL else "channel"
         system = int(match["system"])
         try:
             if not 1 <= system <= 65535:
@@ -79,7 +90,16 @@ def parse_notifications(text: str) -> tuple[list[tuple[int, int, str]], int]:
             continue
         event = (int(match["device"]), system, key)
         if kind == "channel":
-            if match["action"].lower().startswith("release"):
+            release = match["action"].lower().startswith("release")
+            if match.re is _WEBCONSOLE and match["stamp"]:
+                # Overlapping console snapshots can repeat a whole push/release
+                # pair. A stale release must never rearm a newer held button.
+                identity = (match["stamp"], release, event)
+                if identity in seen:
+                    skipped += 1
+                    continue
+                seen.add(identity)
+            if release:
                 held.discard(event)
                 continue
             if event in held:
