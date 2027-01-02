@@ -14,7 +14,7 @@
   // reporting device. A CHON or feedback row is never a push.
   const webConsole =
     /^(?:((?:\d{1,2}\/\d{1,2}\/\d{4} +)?\d{1,2}:\d{2}:\d{2}(?:\.\d{1,6})?) +)?(PUSH|RELEASE)\[ *(1\d{4}) *: *(\d{1,5}) *: *(\d{1,5}) *, *(\d{1,5}) *\]$/i;
-  function inputs(raw) {
+  function inputs(raw, origin) {
     if (
       raw.length > MAX_BYTES ||
       new TextEncoder().encode(raw).length > MAX_BYTES ||
@@ -26,6 +26,7 @@
       keys = new Set(),
       panels = new Set();
     let omitted = 0,
+      mismatched = 0,
       bytes = 0;
     for (let line of raw.split(/\r\n?|\n/)) {
       line = line.trim().replaceAll("\t", " ");
@@ -49,6 +50,11 @@
         omitted++;
         continue;
       }
+      if (origin !== undefined && device + ":" + system !== origin) {
+        mismatched++;
+        omitted++;
+        continue;
+      }
       const address = `[${device}:${port}:${system}]`;
       const action = b ? (/^p/i.test(b[1]) ? "PUSH" : "RELEASE") : "Level From";
       const row = `${action} ${address} - ${b ? "Channel" : "Level"} ${number}`;
@@ -69,7 +75,7 @@
       if (bytes > MAX_BYTES) throw Error("size");
       lines.push(row);
     }
-    return { text: lines.join("\n"), omitted, unique: keys.size, sources: panels.size };
+    return { text: lines.join("\n"), omitted, mismatched, unique: keys.size, sources: panels.size };
   }
   const styles = `
     :host{display:contents}
@@ -154,6 +160,10 @@
     .upgrade{font-size:13px;color:var(--sea)}
     .record .upgrade input{margin-inline-end:6px;vertical-align:middle}
     .body .checklist{margin:14px 0;font-size:14px}
+    .device-drafts{margin-block:10px;padding:12px;border-radius:10px;background:var(--surface)}
+    .device-drafts label{font-weight:600;color:var(--ink)}
+    .device-drafts input{flex:none}
+    .device-drafts small{margin-block-start:6px;line-height:1.5}
     .pendingList{max-height:180px;overflow:auto}
     .body .summary code{font-size:inherit}
     @media(max-width:540px){
@@ -244,11 +254,12 @@
         if (action === "save") {
           this.panel.learnDrafts?.delete(this.c.entry_id);
           this.panel.reset(reply.saved ? "map" : "expected");
-          this.panel.toast(
-            reply.saved
-              ? t("נשמרו לקריאה בלבד", "Saved read-only") + " · " + reply.saved
-              : t("רשימת האייפד נשמרה", "iPad checklist saved"),
-          );
+          let notice = reply.saved
+            ? t("נשמרו לקריאה בלבד", "Saved read-only") + " · " + reply.saved
+            : t("רשימת האייפד נשמרה", "iPad checklist saved");
+          if (reply.staged !== undefined)
+            notice += "   /   " + t("טיוטות מכשירים", "Device drafts") + " · " + reply.staged;
+          this.panel.toast(notice);
           this.modal.close();
           return;
         }
@@ -298,6 +309,13 @@
             t(
               "לא נמצאו לחיצות או ערכי קלט נתמכים. בדקו את סוג האירוע ואת גודל הקובץ.",
               "No supported input events. Check the format and file size.",
+            ),
+          );
+        } else if (error.code === "device_limit") {
+          this.warn(
+            t(
+              "אין מקום לכל הטיוטות. לא נשמר דבר. בחרו פחות כפתורים או בטלו את הכנת הטיוטות ונסו שוב.",
+              "Too many device drafts. Nothing was saved. Select fewer buttons or uncheck device drafts and try again.",
             ),
           );
         } else if (error.code === "invalid") {
@@ -353,10 +371,29 @@
         ),
       );
     }
+    requiredOrigin() {
+      // A direct WebConsole entry is scoped to one panel and system.
+      return this.c?.webconsole ? this.c.origin || "" : undefined;
+    }
+    wrongOrigin() {
+      const origin = this.requiredOrigin();
+      return origin
+        ? this.t(
+            "לא נמצאה לחיצה לפאנל ולמערכת שהוגדרו. בדקו את מספרי הפאנל והמערכת",
+            "No matching inputs. Check the configured panel and system",
+          ) +
+            " · " +
+            origin
+        : this.t(
+            "בדקו את מספרי הפאנל והמערכת בהגדרות החיבור.",
+            "Check the panel and system in connection settings.",
+          );
+    }
     submit(raw) {
       try {
-        const { text, omitted, unique } = inputs(raw);
+        const { text, omitted, unique, mismatched } = inputs(raw, this.requiredOrigin());
         if (!unique) {
+          if (mismatched) return this.warn(this.wrongOrigin());
           this.warn(
             this.t(
               "לא זוהו אירועי קלט. בדקו את הדוגמה.",
@@ -501,6 +538,12 @@
         chooser +
         `
         <h3>${t("לימוד דרך WebConsole", "Learn from WebConsole")}</h3>
+        ${
+          this.c.webconsole
+            ? `<div class="readings">${t("פאנל ומערכת לחיבור הזה", "Panel and system for this connection")} · <bdi dir="ltr">${this.escape(this.requiredOrigin() || "—")}</bdi></div>
+        <small>${t("בחיבור WebConsole מתבצעות בדיקות מצב תקופתיות. לימוד משוב חי אינו זמין בחיבור הזה.", "WebConsole checks status periodically. Live feedback learning is unavailable for this connection.")}</small>`
+            : ""
+        }
         <p>${t("פתחו את Diagnostics בבקר ובחרו את האייפד. לחצו פעם אחת על כל כפתור מוכר ובטוח בחדר. הלחיצות מפעילות את הבית.", "Open controller Diagnostics and select the iPad. Press each familiar, safe button in the room once. These presses operate the home.")}</p>
         <details class="how"><summary>${t("איפה רואים את הלחיצות?", "Where do I see the presses?")}</summary>
         <ol>
@@ -549,8 +592,9 @@
       parse.disabled = true;
       if (!value.trim()) return;
       try {
-        const { unique, sources, omitted } = inputs(value);
+        const { unique, sources, omitted, mismatched } = inputs(value, this.requiredOrigin());
         if (!unique) {
+          if (mismatched) return this.warn(this.wrongOrigin());
           this.warn(
             t(
               "לא זוהתה לחיצה. בדקו שמופיעות שורות PUSH מלאות עם מספר האייפד.",
@@ -578,11 +622,13 @@
         amx = this.c.mode === "amx";
       if (!d.active) clearInterval(this.tick);
       if (!d.source) {
-        this.method ??= amx ? "studio" : "live";
+        if (this.c.webconsole) this.method = "studio";
+        else this.method ??= amx ? "studio" : "live";
         const studio = this.method === "studio";
-        let chooser = amx
-          ? `<div class="chooser">${btn("studio", t("לחיצות מהאייפד", "iPad buttons"), studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
-          : "";
+        const chooser =
+          amx && !this.c.webconsole
+            ? `<div class="chooser">${btn("studio", t("לחיצות מהאייפד", "iPad buttons"), studio ? "current" : "")}${btn("live", t("משוב חי", "Live feedback"), studio ? "" : "current")}</div>`
+            : "";
         if (studio) {
           this.inputPage(body, foot, chooser);
         } else {
@@ -625,7 +671,17 @@
         return;
       }
       const origins = Object.keys(d.origins);
-      if (origins.length === 1) this.origin = origins[0];
+      const required = this.requiredOrigin();
+      if (required !== undefined) {
+        if (!required || d.source !== "studio" || !origins.includes(required)) {
+          this.origin = undefined;
+          this.rows = [];
+          body.innerHTML = `<p class="danger">${escape(this.wrongOrigin())}</p>`;
+          foot.innerHTML = btn("discard", t("ניקוי הסבב", "Clear session"), "danger");
+          return;
+        }
+        this.origin = required;
+      } else if (origins.length === 1) this.origin = origins[0];
       const selected = d.origins[this.origin];
       const reasons = {
         timeout: t("זמן הלימוד הסתיים.", "Time limit reached."),
@@ -640,13 +696,15 @@
         changed: t("המיפוי השתנה והלימוד נעצר.", "Mapping changed. Learning stopped."),
       };
       const selector =
-        origins.length > 1
+        origins.length > 1 && required === undefined
           ? `<label>${t("בחרו פאנל ומערכת מהקובץ", "Choose the source panel and system")}<select class="picker" id="origin">${this.opts([["", t("בחירה…", "Choose…")], ...origins.map((name) => [name, name + " · " + d.origins[name].rows.length + " " + t("כתובות", "addresses")])], this.origin || "")}</select></label>`
           : "";
       this.rows = selected?.rows || [];
       const fresh = this.rows.filter((r) => !r.existing);
       const live = d.source === "live";
       const offers = this.rows.filter((row) => row.can_offer);
+      const canStage =
+        d.source === "studio" && (offers.length || fresh.some((row) => row.role === "button"));
       const keepList = !!d.guide && !demo;
       const editable = fresh.length || offers.length || keepList;
       const suggestions = new Map(
@@ -660,14 +718,14 @@
             "Nearby reports may include multiple actions. Addresses will be stored as sensors only.",
           )
         : t(
-            "בדקו שזה האייפד הנכון. הלחיצות יישמרו כהצעות נעולות. השליטה דורשת פאנל נפרד שהבקר מזהה ואישור בהגדרות הרכיב.",
-            "Check the source iPad. Pushes become locked proposals. Control requires a separate panel supported by the master program and approval in the integration settings.",
+            "בדקו שזה האייפד הנכון. הלחיצות יישמרו כהצעות נעולות. להפעלה נדרשים חיבור תואם ואישור נפרד בהגדרות הרכיב.",
+            "Check the source iPad. Presses become locked proposals. Control requires a compatible connection and separate approval in the integration settings.",
           );
       body.innerHTML = `${reasons[d.reason] ? `<p class="danger">${reasons[d.reason]}</p>` : ""}
       ${selector}
       ${!live && selected ? `<div class="readings"><bdi>${t("פאנל", "Panel")} ${escape(this.origin.split(":")[0])} · ${t("מערכת", "System")} ${escape(this.origin.split(":")[1])}</bdi></div>` : ""}
       ${this.guideResults(d.guide)}
-      <div class="totals"><strong>${t("אירועים", "Events")} ${d.events}</strong>${d.skipped ? t("דולגו", "Skipped") + " " + d.skipped : ""}${selected ? " · " + t("כתובות חדשות", "New addresses") + " " + fresh.length + " · " + t("קיימות", "Existing") + " " + (this.rows.length - fresh.length) : ""}</div>
+      <div class="totals"><strong>${t("אירועים", "Events")} ${selected?.count ?? d.events}</strong>${d.skipped ? t("דולגו", "Skipped") + " " + d.skipped : ""}${selected ? " · " + t("כתובות חדשות", "New addresses") + " " + fresh.length + " · " + t("קיימות", "Existing") + " " + (this.rows.length - fresh.length) : ""}</div>
       <small>${description}</small>
       ${selected && !this.rows.length ? `<p>${t("לא התקבל משוב. אין להסיק מכך שהכפתור לא פועל.", "No reports received. The button may still work.")}</p>` : ""}
       ${
@@ -682,6 +740,14 @@
       )}</textarea>
       ${btn("name", t("התאמת שמות", "Apply names"), "outlined")}</details>
       `
+      }
+      ${
+        canStage
+          ? `<div class="device-drafts">
+        <label class="mini"><input type="checkbox" id="stage-devices" checked>${t("הכנת טיוטות מכשירים לפי שמות הכפתורים", "Prepare device drafts from button names")}</label>
+        <small>${t("תנו שם לכל כפתור, למשל ״סלון · תאורה הדלקה״ ו״סלון · תאורה כיבוי״ או ״מזגן קירור״ ו״מזגן כיבוי״. המכשירים יישארו נעולים.", "Name each button, for example “Living room · Light On” and “Living room · Light Off” or “AC Cool” and “AC Off”. Devices stay disabled.")}</small>
+      </div>`
+          : ""
       }
       ${fresh.length ? `<p class="mini"><label class="mini"><input id="all" type="checkbox" checked>${t("בחירת כל החדשות", "Select all new")}</label></p>` : ""}
       ${offers.length ? `<p class="summary">${t("זוהו לחיצות בכתובות של חיישנים קיימים. אפשר לסמן אותם כדי להוסיף הצעות לכפתורים נעולים. השמות והחדרים יישמרו. סימוני בדיקה וקישורים קודמים של המיפוי ידרשו בדיקה חוזרת.", "Pushes were detected on existing sensor addresses. Select them to add locked button proposals. Names and rooms are preserved. Recheck related test marks and links.")}</p>` : ""}
@@ -717,6 +783,7 @@
         values,
         names: this.get("#names")?.value,
         checklist: this.get("#checklist")?.checked,
+        stage: this.get("#stage-devices")?.checked,
       });
     }
     restore() {
@@ -725,6 +792,8 @@
       if (this.get("#names") && draft.names !== undefined) this.get("#names").value = draft.names;
       if (this.get("#checklist") && draft.checklist !== undefined)
         this.get("#checklist").checked = draft.checklist;
+      if (this.get("#stage-devices") && draft.stage !== undefined)
+        this.get("#stage-devices").checked = draft.stage;
       for (const box of this.root.querySelectorAll(".choose,.offer")) {
         const i = box.dataset.index;
         const saved = draft.values.get(this.rows[i].key);
@@ -810,7 +879,7 @@
         if (this.follow !== f || !this.isConnected) return;
         if (!text.startsWith(f.previous) || text.includes("\0")) throw Error();
         const raw = text.slice(f.first.length);
-        inputs(raw); // Validate the expanded size before replacing the last good block.
+        inputs(raw, this.requiredOrigin()); // Validate before replacing the last good block.
         f.previous = text;
         f.raw = raw;
       } catch {
@@ -821,7 +890,7 @@
       if (stopped || last || f.finish || Date.now() - f.since >= 1200000) {
         this.follow = null;
         this.paint();
-        const valid = inputs(f.raw).text;
+        const valid = inputs(f.raw, this.requiredOrigin()).text;
         if (stopped) {
           this.get("#paste").value = valid;
           if (this.root) this.previewInputs();
@@ -834,7 +903,7 @@
         } else this.submit(f.raw);
         return;
       }
-      const n = inputs(f.raw).unique;
+      const n = inputs(f.raw, this.requiredOrigin()).unique;
       this.get("#progress").textContent = this.t("כתובות שונות", "Distinct addresses") + " · " + n;
       this.timer = setTimeout(() => this.readChanges(false), 1300);
     }
@@ -939,6 +1008,8 @@
         return;
       }
       if (op === "save") {
+        if (this.c.webconsole && (!this.origin || this.origin !== this.requiredOrigin()))
+          return this.warn(this.wrongOrigin());
         const names = {};
         this.root.querySelectorAll(".choose:checked").forEach((box) => {
           const i = box.dataset.index,
@@ -952,6 +1023,9 @@
           origin: this.origin,
           names,
           offers,
+          ...(this.data.source === "studio" && this.get("#stage-devices")?.checked
+            ? { stage_devices: true }
+            : {}),
           checklist: !!this.get("#checklist")?.checked,
         });
       }

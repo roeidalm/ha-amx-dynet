@@ -77,6 +77,10 @@ def _snapshot(hass, entry):
         "entry_id": entry.entry_id,
         "revision": entry.modified_at.isoformat(),
         "mode": hub.mode,
+        "webconsole": hub.webconsole,
+        "origin": f"{entry.data['device']}:{entry.data['system']}"
+        if hub.webconsole
+        else None,
         "status": hub.status,
         "rows": lines,
         "expected": review.matching(
@@ -200,7 +204,7 @@ async def async_attach(hass, entry):
                 PANEL,
                 sidebar_title="AMX & DyNet",
                 sidebar_icon="mdi:home-switch",
-                module_url=MODULE + "?v=0.7.0",
+                module_url=MODULE + "?v=0.8.0",
                 require_admin=True,
             )
         shared["entries"].add(entry.entry_id)

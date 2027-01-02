@@ -16,13 +16,16 @@ dev = importlib.import_module(f"{pkg.__name__}.devices")
 demo = importlib.import_module(f"{pkg.__name__}.demo")
 learn = importlib.import_module(f"{pkg.__name__}.learning")
 const = importlib.import_module(f"{pkg.__name__}.const")
+backup = importlib.import_module(f"{pkg.__name__}.backup")
 
 
 class DeviceTests(unittest.TestCase):
     def test_plans_never_authorize_their_signals(self):
         plans = {k: const.readonly(k, v) for k, v in demo.POINTS.items()}
-        self.assertEqual({v["kind"] for v in demo.DEVICES.values()}, set(dev.REQUIRED))
-        for item in demo.DEVICES.values():
+        examples = {v["kind"]: v for v in demo.DEVICES.values()}
+        examples.setdefault("light", {**examples["switch"], "kind": "light"})
+        self.assertEqual(set(examples), set(dev.REQUIRED))
+        for item in examples.values():
             dev.validate_device(item, demo.POINTS)
             dev.validate_device(item, plans)
             self.assertTrue(dev.authorized(item, demo.POINTS))
@@ -41,9 +44,68 @@ class DeviceTests(unittest.TestCase):
         bad("media_player", volume_up=None)
         bad("media_player", play=None)
         bad("climate", state=None)
-        bad("climate", heating=None)
+        bad("climate", heat=None)
+        bad("climate", heating="channel 5 20")
+        bad("climate", cool=None)
+        bad("climate", off=None)
+        bad("climate", heat="channel 5 1")
         bad("climate", target="level 1 2")
+        bad("climate", current="level 1 3")
         bad("switch", hidden="channel 2 2")
+
+    def test_light_needs_two_distinct_buttons(self):
+        switch = next(d for d in demo.DEVICES.values() if d["kind"] == "switch")
+        light = {**switch, "kind": "light"}
+        links = {s: light["links"][s] for s in ("on", "off")}
+        dev.validate_device({**light, "links": links}, demo.POINTS)
+        for invalid in (
+            {"on": links["on"]},
+            {**links, "off": links["on"]},
+            {**links, "off": light["links"]["state"]},
+            {**links, "target": "level 1 3"},
+        ):
+            with self.assertRaises(ValueError):
+                dev.validate_device({**light, "links": invalid}, demo.POINTS)
+
+    def test_climate_temperature_and_heat_are_optional(self):
+        ac = next(d for d in demo.DEVICES.values() if d["kind"] == "climate")
+        for extra in ((), ("heat",), ("heat", "state"), ("current",), ("target",)):
+            with self.subTest(extra=extra):
+                links = {s: ac["links"][s] for s in ("cool", "off", *extra)}
+                item = {**ac, "links": links}
+                points = {k: demo.POINTS[k] for k in links.values()}
+                dev.validate_device(item, points)
+                self.assertTrue(dev.authorized(item, points))
+                if "target" in links:
+                    for limits in ((1, 1), (-1, 35), (0, 256), (15.5, 30), (False, 30)):
+                        points[links["target"]] = {
+                            "type": "number",
+                            "min": limits[0],
+                            "max": limits[1],
+                        }
+                        with self.assertRaises(ValueError):
+                            dev.validate_device(item, points)
+                        self.assertFalse(dev.authorized(item, points))
+
+    def test_restore_old_switch_new_light_and_cool_only_without_enabling(self):
+        profiles = {item["kind"]: item for item in demo.DEVICES.values()}
+        ac = profiles["climate"]
+        links = {s: ac["links"][s] for s in ("cool", "off")}
+        devices = {
+            "000000000001": profiles["switch"],
+            "000000000002": {**profiles["fan"], "kind": "light"},
+            "000000000003": {**ac, "links": links},
+        }
+        points = {
+            key: demo.POINTS[key]
+            for item in devices.values()
+            for key in item["links"].values()
+        }
+        saved = backup.dump_backup("amx", points, devices)
+        restored, drafts = backup.parse_backup(saved, "amx")
+        for uid, item in devices.items():
+            self.assertEqual(drafts[uid], {**item, "enabled": False})
+            self.assertFalse(dev.authorized(drafts[uid], restored))
 
     def test_missing_indicators_allowed(self):
         for item in demo.DEVICES.values():

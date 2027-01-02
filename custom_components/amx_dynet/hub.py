@@ -11,7 +11,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from . import demo, dynet, icsp
+from . import demo, dynet, icsp, webconsole
 from .const import AMX, DEMO, DOMAIN, DYNET, LISTEN
 from .devices import FEEDBACK, authorized
 from .learning import Learner, Walk
@@ -42,6 +42,9 @@ class Hub:
         self.entry = entry
         self.connection_data = dict(entry.data)
         self.mode = entry.data["mode"]
+        self.webconsole = (
+            self.mode == AMX and entry.data.get("transport") == "webconsole"
+        )
         self.offline = self.mode == AMX and "host" not in entry.data
         self.panel_id = entry.options.get("panel", 0)
         self.points = (
@@ -126,7 +129,9 @@ class Hub:
             )
         elif self.mode != DEMO:
             self.task = self.entry.async_create_background_task(
-                self.hass, self._run(), "AMX & DyNet Local"
+                self.hass,
+                self._web_run() if self.webconsole else self._run(),
+                "AMX & DyNet Local",
             )
             self.entry.async_on_unload(
                 self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
@@ -236,6 +241,151 @@ class Hub:
             self.unsupported[key] = self.unsupported.get(key, 0) + 1
         if key in self.received or len(self.received) < 32:
             self.received[key] = self.received.get(key, 0) + 1
+
+    def _web_fault(self, error):
+        reason = str(error)
+        self.status = {
+            "web_auth": "rejected",
+            "web_basic": "rejected",
+            "invalid_response": "invalid_frame",
+            "web_tls": "unsupported",
+            "release_unconfirmed": "release_unconfirmed",
+        }.get(reason, "disconnected")
+        self.values.clear()
+        self.confirmed.clear()
+        self.notify()
+
+    async def _web_report(self, key):
+        gen = self.generation
+        try:
+            value = await self.hass.async_add_executor_job(
+                webconsole.status, self.connection_data, key
+            )
+        except webconsole.NoFeedback:
+            if key == self.connection_data["probe"]:
+                raise
+            # An address-matched empty field cannot validate this command.
+            # Discard a stale value without taking other rooms offline.
+            self.values.pop(key, None)
+            self.confirmed.discard(key)
+            self.notify()
+            return False
+        if self._suspended or gen != self.generation or not self._current_mapping():
+            return False
+        self._record(key, value)
+        return True
+
+    async def web_refresh(self, key):
+        """Require a fresh value before choosing the direction of a toggle."""
+        gen = self.generation
+        async with self.send_lock:
+            if (
+                not key
+                or key not in self.points
+                or self.status != "ready"
+                or gen != self.generation
+                or self._suspended
+                or not self._current_mapping()
+            ):
+                raise HomeAssistantError("Choose an explicit on or off action")
+            try:
+                if not await self._web_report(key):
+                    raise HomeAssistantError("No fresh state for this control")
+            except webconsole.WebError as exc:
+                self._web_fault(exc)
+                raise HomeAssistantError("Unable to verify state") from None
+
+    def _web_keys(self):
+        # Unapproved actions and momentary presses are not state sources.
+        feedback = {
+            key
+            for item in self.devices.values()
+            if item["enabled"]
+            for slot, key in item["links"].items()
+            if slot in FEEDBACK
+        }
+        return [
+            key
+            for key, point in self.points.items()
+            if key in feedback
+            or (point["type"] != "button" and "proposal" not in point)
+        ] or [self.connection_data["probe"]]
+
+    async def _web_run(self):
+        # One round robin reader, max one background request every 5 seconds.
+        cursor = 0
+        probe = self.connection_data["probe"]
+        while not self._stopped:
+            keys = self._web_keys()
+            key = probe if self.status != "ready" else keys[cursor % len(keys)]
+            if self.status == "ready":
+                cursor += 1
+            try:
+                async with self.send_lock:
+                    if self.status not in ("connecting", "disconnected", "ready"):
+                        return
+                    if not self._suspended:
+                        await self._web_report(key)
+            except webconsole.WebError as exc:
+                if self._suspended:
+                    return
+                self._web_fault(exc)
+                if self.status != "disconnected":
+                    return
+            await asyncio.sleep(
+                5
+                if self.status == "ready" and (len(keys) > 1 or keys[0] != probe)
+                else 30
+            )
+
+    async def _web_control(self, key, level):
+        gen = self.generation
+        async with self.send_lock:
+            if (
+                self.status != "ready"
+                or gen != self.generation
+                or self._suspended
+                or not self._current_mapping()
+            ):
+                raise HomeAssistantError("Mapping or WebConsole session changed")
+            try:
+                # A matching read is required on this specific address before any write.
+                if not await self._web_report(key):
+                    raise HomeAssistantError("Cannot verify this address")
+                future = self.hass.async_add_executor_job(
+                    webconsole.operate, self.connection_data, key, level
+                )
+                try:
+                    await asyncio.shield(future)
+                except asyncio.CancelledError:
+                    # Keep both edges serialized while the executor finishes.
+                    await future
+                    raise
+            except webconsole.WebError as exc:
+                self._web_fault(exc)
+                if self.status == "release_unconfirmed":
+                    raise HomeAssistantError(
+                        "Release not confirmed. Check the device before reloading."
+                    ) from None
+                raise HomeAssistantError(
+                    "WebConsole did not confirm the request. Check the device before retrying."
+                ) from None
+        # Let feedback settle. Read only the action address and explicitly linked
+        # feedback. A missing update must never cause a second press.
+        await asyncio.sleep(0.75)
+        refresh = [key]
+        for device in self.devices.values():
+            if device["enabled"] and key in device["links"].values():
+                refresh.extend(v for k, v in device["links"].items() if k in FEEDBACK)
+        for target in list(dict.fromkeys(refresh))[:4]:
+            async with self.send_lock:
+                if self.status != "ready" or gen != self.generation or self._suspended:
+                    return
+                try:
+                    await self._web_report(target)
+                except webconsole.WebError as exc:
+                    self._web_fault(exc)
+                    return
 
     async def _amx(self, reader, writer):
         async with asyncio.timeout(8):
@@ -451,6 +601,9 @@ class Hub:
             raise HomeAssistantError("Invalid level")
         if self.mode == DEMO:
             demo.simulate(self, key, level)
+            return
+        if self.webconsole:
+            await self._web_control(key, level)
             return
         writer = self.writer
         if self.mode == AMX:

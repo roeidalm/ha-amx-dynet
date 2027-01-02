@@ -1,14 +1,22 @@
 """Approved AMX mappings composed into Home Assistant controls."""
 
 REQUIRED = {
-    "switch": ("on", "off", "state"),
-    "fan": ("on", "off", "state"),
-    "cover": ("open", "close", "stop", "closed"),
-    "climate": ("cool", "off", "state", "current", "target"),
-    "media_player": ("on", "off", "state"),
+    "switch": ("on", "off"),
+    "light": ("on", "off"),
+    "fan": ("on", "off"),
+    "cover": ("open", "close", "stop"),
+    "climate": ("cool", "off"),
+    "media_player": ("on", "off"),
+}
+OPTIONAL = {
+    "switch": ("state",),
+    "light": ("state",),
+    "fan": ("state",),
+    "cover": ("closed",),
+    "climate": ("state", "current", "target", "heat", "heating"),
+    "media_player": ("state",),
 }
 PAIRS = {
-    "climate": (("heat", "heating"),),
     "media_player": (("play", "pause"), ("volume_up", "volume_down")),
 }
 INDICATORS = {"state", "closed", "heating"}
@@ -22,9 +30,17 @@ def compatible(slot, key, point, *, active=False):
     if slot == "current":
         return key.startswith("level ") and role in ("temp", "temp10")
     if not active:
-        role = point.get("proposal", point)["type"]
+        point = point.get("proposal", point)
+        role = point["type"]
     if slot == "target":
-        return role == "number" and key.startswith("level ")
+        low, high = point.get("min"), point.get("max")
+        return (
+            role == "number"
+            and key.startswith("level ")
+            and type(low) is int
+            and type(high) is int
+            and 0 <= low < high <= 255
+        )
     return role == "button" and key.startswith("channel ")
 
 
@@ -52,8 +68,7 @@ def validate_device(device, points):
         raise ValueError
     if not isinstance(kind, str) or kind not in REQUIRED or not isinstance(links, dict):
         raise ValueError
-    expected = set(REQUIRED[kind])
-    expected.difference_update(INDICATORS - links.keys())
+    expected = set(REQUIRED[kind]) | (links.keys() & OPTIONAL[kind])
     for pair in PAIRS.get(kind, ()):
         if set(pair) & links.keys():
             expected.update(pair)
@@ -72,10 +87,12 @@ def validate_device(device, points):
                 raise ValueError
             commands.add(key)
     if "heating" in links and (
-        "state" not in links or links["state"] == links["heating"]
+        "heat" not in links
+        or "state" not in links
+        or links["state"] == links["heating"]
     ):
         raise ValueError
-    if "target" in links and links["current"] == links["target"]:
+    if "target" in links and links.get("current") == links["target"]:
         raise ValueError
 
 

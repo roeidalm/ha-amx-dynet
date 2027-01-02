@@ -8,7 +8,7 @@ import voluptuous as vol
 from . import backup, batch, transfer
 from .const import AMX, normalize, readonly
 from .suggest import suggest_devices
-from .devices import FEEDBACK, INDICATORS, PAIRS, REQUIRED, compatible, validate_device
+from .devices import FEEDBACK, OPTIONAL, PAIRS, REQUIRED, compatible, validate_device
 
 
 def select(items, *, translation=None):
@@ -395,25 +395,25 @@ class Management:
                 devices[uid or token_hex(6)] = device
                 return self.save(points=points, devices=devices)
         buttons = [k for k, v in points.items() if compatible("on", k, v)]
-        needed = sum(s not in FEEDBACK and s != "target" for s in REQUIRED[kind])
+        needed = len(REQUIRED[kind])
         if len(buttons) < needed:
             return self.async_abort(
                 reason="need_buttons", description_placeholders={"count": str(needed)}
             )
         fields = {}
         prior = self.original_device["links"] if self.uid else {}
-        slots = [*REQUIRED[kind]]
+        slots = [*REQUIRED[kind], *OPTIONAL[kind]]
         for pair in PAIRS.get(kind, ()):
             slots.extend(pair)
         for slot in slots:
-            required = slot in REQUIRED[kind] and slot not in INDICATORS
+            required = slot in REQUIRED[kind]
+            if slot in ("heat", "heating") and len(buttons) == needed:
+                continue
             picks = [
                 {"value": k, "label": batch.label(k, v)}
                 for k, v in points.items()
                 if compatible(slot, k, v)
             ]
-            if not picks and required:
-                return self.async_abort(reason="need_temperature")
             if not picks:
                 continue
             marker = vol.Required if required else vol.Optional

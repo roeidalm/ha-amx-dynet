@@ -72,6 +72,8 @@ class Appliance(Entity):
         await self.hub.device_control(self.uid, slot, value)
 
     async def async_toggle(self, **kwargs):
+        if self.hub.webconsole:
+            await self.hub.web_refresh(self.links.get("state"))
         # Several HA platforms default to an action when feedback is missing.
         if self.state is None:
             raise ServiceValidationError("Wait for state feedback before toggling")

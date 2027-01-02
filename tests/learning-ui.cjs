@@ -150,3 +150,118 @@ test("WebConsole preview is local, counts distinct addresses and sources and blo
     assert.equal(status.textContent, "");
   }
 });
+
+test("direct WebConsole keeps only its configured panel and system before upload", () => {
+  const ui = context();
+  ui.c = { webconsole: true, origin: "11001:7" };
+  const other = "PUSH[11002:1:7,61]\nPUSH[11001:1:8,61]";
+  const paste = { value: other },
+    submit = {},
+    preview = {};
+  ui.get = (s) => (s === "#paste" ? paste : s === "#input-preview" ? preview : submit);
+  ui.previewInputs();
+  assert.ok(submit.disabled);
+  assert.match(ui.error, /11001:7/);
+  ui.submit(other);
+  assert.equal(ui.call, undefined);
+  paste.value += "\nPUSH[11001:1:7,61]";
+  ui.previewInputs();
+  assert.equal(submit.disabled, false);
+  assert.match(preview.textContent, /Distinct addresses · 1/);
+  ui.submit(paste.value);
+  assert.deepEqual(ui.call.params, { text: push, omitted: 2 });
+  delete ui.c.origin;
+  delete ui.call;
+  ui.submit(paste.value);
+  assert.equal(ui.call, undefined);
+});
+
+function reviewDialog() {
+  const ui = context();
+  ui.c = { mode: "amx", webconsole: true, origin: "11001:7", expected: [] };
+  const rows = [{ key: "channel 1 61", hits: 1, role: "button" }];
+  ui.data = {
+    source: "studio",
+    origins: {
+      "11002:7": { count: 2, rows: [{ key: "channel 2 90", role: "button" }] },
+      "11001:7": { count: 1, rows },
+    },
+    events: 3,
+  };
+  const body = {},
+    foot = {},
+    stage = { checked: true };
+  ui.get = (s) =>
+    ({ ".body": body, ".bottom": foot, "#stage-devices": stage, "#label0": { value: "Light On" } })[
+      s
+    ];
+  ui.root = {
+    querySelectorAll: (s) => (s === ".choose:checked" ? [{ dataset: { index: 0 } }] : []),
+  };
+  ui.escape = String;
+  ui.paint = Learning.prototype.paint;
+  ui.restore = ui.updateCount = () => {};
+  return { ui, body, foot, stage };
+}
+
+test("a fixed source is selected automatically and cannot be changed on save", () => {
+  const { ui, body, foot } = reviewDialog();
+  ui.paint();
+  assert.equal(ui.origin, "11001:7");
+  assert.match(body.innerHTML, /channel 1 61/);
+  assert.doesNotMatch(body.innerHTML, /channel 2 90|id="origin"/);
+  ui.origin = "11002:7";
+  ui.handle("save");
+  assert.equal(ui.call, undefined);
+  assert.match(ui.error, /11001:7/);
+  delete ui.data.origins["11001:7"];
+  ui.paint();
+  assert.match(body.innerHTML, /11001:7/);
+  assert.doesNotMatch(foot.innerHTML, /data-do="save"/);
+  assert.match(foot.innerHTML, /data-do="discard"/);
+});
+
+test("device drafts are optional on explicit button imports and absent for feedback", () => {
+  const { ui, body, stage } = reviewDialog();
+  ui.paint();
+  assert.match(body.innerHTML, /id="stage-devices" checked/);
+  ui.handle("save");
+  assert.equal(ui.call.params.stage_devices, true);
+  assert.deepEqual(ui.call.params.names, { "channel 1 61": "Light On" });
+  stage.checked = false;
+  ui.handle("save");
+  assert.ok(!("stage_devices" in ui.call.params));
+  ui.c.webconsole = false;
+  ui.data.source = "live";
+  ui.data.origins = { live: { count: 1, rows: [{ key: "channel 1 61", role: "indicator" }] } };
+  stage.checked = true;
+  ui.paint();
+  assert.doesNotMatch(body.innerHTML, /stage-devices/);
+  ui.handle("save");
+  assert.ok(!("stage_devices" in ui.call.params));
+});
+
+test("draft cap permits retry and the save notice includes the draft count", async () => {
+  const ui = context();
+  ui.request = Learning.prototype.request;
+  ui.c = {};
+  ui.modal = { close: () => (ui.closed = true) };
+  ui.panel = {
+    reset() {},
+    toast(text) {
+      ui.notice = text;
+    },
+    _hass: {
+      callWS: async () => {
+        throw { code: "device_limit" };
+      },
+    },
+  };
+  await ui.request("save");
+  assert.match(ui.error, /Nothing was saved/);
+  assert.ok(!ui.closed);
+  ui.panel._hass.callWS = async () => ({ saved: 4, staged: 2 });
+  await ui.request("save");
+  assert.match(ui.notice, /Device drafts · 2/);
+  assert.ok(ui.closed);
+});

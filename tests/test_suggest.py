@@ -38,7 +38,11 @@ class SuggestTests(unittest.TestCase):
         )
         by_kind = {d["kind"]: d for d in candidates}
         self.assertEqual(
-            set(by_kind), {"fan", "switch", "cover", "media_player", "climate"}
+            set(by_kind), {"fan", "light", "cover", "media_player", "climate"}
+        )
+        self.assertEqual(
+            by_kind["light"]["links"],
+            {"on": "channel 1 1", "off": "channel 1 2", "state": "channel 1 3"},
         )
         self.assertEqual(by_kind["climate"]["links"]["target"], "level 1 2")
         self.assertEqual(by_kind["media_player"]["links"]["pause"], "channel 1 18")
@@ -60,7 +64,7 @@ class SuggestTests(unittest.TestCase):
         items = suggest_devices(points, {})
         self.assertEqual(
             [(i["kind"], i["room"]) for i in items],
-            [("cover", ""), ("switch", "Bedroom"), ("switch", "Living")],
+            [("cover", ""), ("light", "Bedroom"), ("light", "Living")],
         )
         self.assertEqual(
             items[-1]["links"], {"on": "channel 1 1", "off": "channel 1 2"}
@@ -71,10 +75,13 @@ class SuggestTests(unittest.TestCase):
             ("Fan On", "Fan off", "Fan power on"),
             ("Room · Lamp On", "Other · Lamp Off"),
             ("Fan TV On", "Fan TV Off"),
-            ("AC On", "AC Off"),
+            ("AC On", "AC Off", "AC Cool"),
+            ("AC On", "AC Off", "AC Heat"),
+            ("Fan Light On", "Fan Light Off"),
             ("Shutter Open", "Shutter Close"),
             ("TV On", "TV Off", "TV Play"),
             ("Lamp On", "Lamp Off", "Lamp Cool"),
+            ("AC Light On", "AC Light Off"),
         ):
             self.assertEqual(suggest_devices(buttons(*names), {}), [])
         points = buttons("Fan On", "Fan Off")
@@ -94,6 +101,41 @@ class SuggestTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_lights_and_existing_switches(self):
+        for name in ("אור סלון", "תאורת חצר", "מנורה", "Lamp", "Hall Light"):
+            with self.subTest(name=name):
+                points = buttons(f"{name} הדלקה", f"{name} כיבוי")
+                (item,) = suggest_devices(points, {})
+                self.assertEqual(item["kind"], "light")
+                self.assertFalse(item["enabled"])
+                old = {**item, "kind": "switch", "enabled": True}
+                self.assertEqual(suggest_devices(points, {"uid": old}), [])
+                self.assertEqual(old["kind"], "switch")
+        (plain,) = suggest_devices(buttons("Lightbox On", "Lightbox Off"), {})
+        self.assertEqual(plain["kind"], "switch")
+
+    def test_power_only_air_conditioner_is_a_switch(self):
+        for name in ("AC", "Bedroom HVAC", "מזגן", "מיזוג סלון"):
+            with self.subTest(name=name):
+                points = buttons(f"{name} On", f"{name} Off", f"{name} State")
+                (item,) = suggest_devices(points, {})
+                self.assertEqual(item["kind"], "switch")
+                self.assertEqual(set(item["links"]), {"on", "off", "state"})
+                self.assertFalse(item["enabled"])
+
+    def test_air_conditioner_needs_only_explicit_cooling_and_off(self):
+        for names in (("AC Cool", "AC Off"), ("מזגן קירור", "מזגן כיבוי")):
+            with self.subTest(names=names):
+                (item,) = suggest_devices(buttons(*names), {})
+                self.assertEqual(item["kind"], "climate")
+                self.assertFalse(item["enabled"])
+                self.assertEqual(
+                    item["links"], {"cool": "channel 1 1", "off": "channel 1 2"}
+                )
+        (item,) = suggest_devices(buttons("AC Heat", "AC Cool", "AC Off"), {})
+        self.assertEqual(set(item["links"]), {"cool", "heat", "off"})
+        self.assertEqual(suggest_devices(buttons("AC Heat", "AC Off"), {}), [])
 
     def test_climate_requires_explicit_compatible_roles(self):
         points = buttons(

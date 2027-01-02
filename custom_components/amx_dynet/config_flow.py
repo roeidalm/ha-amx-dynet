@@ -8,7 +8,8 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from . import batch, review
+from . import batch, review, webconsole
+from .studio import parse_notifications
 from .hub import DYNET_REFRESH_LIMIT
 from .backup import MAX_DEVICES
 from .devices import authorized, validate_device
@@ -23,7 +24,11 @@ def endpoint(value, mode):
     address = IPv4Address(host)
     if not any(address in network for network in NETWORKS):
         raise ValueError
-    port = int(port) if colon else (1319 if mode == AMX else 12345)
+    port = (
+        int(port)
+        if colon
+        else {AMX: 1319, DYNET: 12345, "https": 443, "http": 80}[mode]
+    )
     if not 1 <= port <= 65535:
         raise ValueError
     return host, port
@@ -62,12 +67,123 @@ def panel_number(data):
     return number
 
 
-class Flow(config_entries.ConfigFlow, domain=DOMAIN):
+class WebSetup:
+    """The owner supplies one actual PUSH line. Only numeric coordinates persist."""
+
+    async def async_step_webconsole(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            secure = user_input.get("https", False)
+            try:
+                host, port = endpoint(user_input["host"], "https" if secure else "http")
+            except ValueError:
+                errors["host"] = "invalid_host"
+            try:
+                row = user_input["address"].strip()
+                if len(row) > 512 or "\n" in row or "\r" in row:
+                    raise ValueError
+                events, skipped = parse_notifications(row)
+                device, system, key = events[0]
+                if skipped or not key.startswith("channel "):
+                    raise ValueError
+            except ValueError:
+                errors["address"] = "invalid_push"
+            if not errors:
+                self._web_settings = dict(
+                    mode=AMX,
+                    transport="webconsole",
+                    host=host,
+                    port=port,
+                    https=secure,
+                    device=device,
+                    system=system,
+                    probe=key,
+                )
+                return await self._verify_web()
+        return self._web_form(errors)
+
+    def _web_form(self, errors):
+        return self.async_show_form(
+            step_id="webconsole",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("host"): str,
+                    vol.Required("address"): str,
+                    vol.Optional("https", default=False): bool,
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_web_login(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            username = user_input["username"].strip()
+            password = user_input["password"]
+            if (
+                username
+                and ":" not in username
+                and password
+                and max(len(username), len(password)) <= 256
+            ):
+                return await self._verify_web(username=username, password=password)
+            errors["base"] = "web_auth"
+        return self._login_form(errors)
+
+    def _login_form(self, errors):
+        return self.async_show_form(
+            step_id="web_login",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("username"): str,
+                    vol.Required("password"): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def _verify_web(self, **credentials):
+        settings = {**self._web_settings, **credentials}
+        try:
+            await self.hass.async_add_executor_job(
+                webconsole.status, settings, settings["probe"]
+            )
+        except webconsole.WebError as exc:
+            reason = str(exc)
+            if reason == "web_basic":
+                return self._login_form({})
+            if reason == "web_auth" and credentials:
+                return self._login_form({"base": reason})
+            return self._web_form({"base": reason})
+        uid = f"webconsole-{settings['host']}:{settings['port']}"
+        title = f"AMX WebConsole · {settings['host']}"
+        if isinstance(self, config_entries.ConfigFlow):
+            await self.async_set_unique_id(uid)
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=title, data=settings, options={"panel": 0}
+            )
+        if self.stale or "host" in self.config_entry.data or self.mode != AMX:
+            return self.async_abort(reason="changed")
+        manager = self.hass.config_entries
+        if any(e.unique_id == uid for e in manager.async_entries(DOMAIN)):
+            return self.async_abort(reason="already_configured")
+        manager.async_update_entry(
+            self.config_entry, data=settings, unique_id=uid, title=title
+        )
+        return self.async_create_entry(data=dict(self.config_entry.options))
+
+
+class Flow(WebSetup, config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
         return self.async_show_menu(
-            step_id="user", menu_options=[AMX, DYNET, LISTEN, DEMO]
+            step_id="user", menu_options=[AMX, "webconsole", DYNET, LISTEN, DEMO]
         )
 
     async def async_step_demo(self, user_input=None):
@@ -135,7 +251,7 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         return Options()
 
 
-class Options(Management, config_entries.OptionsFlow):
+class Options(WebSetup, Management, config_entries.OptionsFlow):
     multiple = staticmethod(many)
     selected = None
 
@@ -190,7 +306,10 @@ class Options(Management, config_entries.OptionsFlow):
         return self.mode == DYNET or (
             self.mode == AMX
             and "host" in self.config_entry.data
-            and self.config_entry.options.get("panel")
+            and (
+                self.config_entry.options.get("panel")
+                or self.config_entry.data.get("transport") == "webconsole"
+            )
         )
 
     async def async_step_init(self, user_input=None):
@@ -198,7 +317,7 @@ class Options(Management, config_entries.OptionsFlow):
             return self.async_abort(reason="no_options")
         self.initial = (self.config_entry.data, self.config_entry.options)
         items = ["select"]
-        if self.can_map:
+        if self.can_map and self.config_entry.data.get("transport") != "webconsole":
             items.insert(0, "learn")
         if self.mode == AMX:
             items.append("devices")
@@ -213,8 +332,10 @@ class Options(Management, config_entries.OptionsFlow):
         items.append("files")
         if self.points:
             items.append("tools")
-        if self.mode == AMX:
+        if self.mode == AMX and self.config_entry.data.get("transport") != "webconsole":
             items.append("panel" if "host" in self.config_entry.data else "connect")
+            if "host" not in self.config_entry.data:
+                items.append("webconsole")
         return self.async_show_menu(step_id="init", menu_options=items)
 
     async def async_step_read_levels(self, user_input=None):
@@ -275,9 +396,18 @@ class Options(Management, config_entries.OptionsFlow):
                 errors["file"] = "invalid_profile"
             else:
                 if isinstance(result, batch.Source):
-                    self.inventory = result
-                    return await self.async_step_source_panel()
-                return await self._preview(*result)
+                    if self.config_entry.data.get("transport") == "webconsole":
+                        device = self.config_entry.data["device"]
+                        if device in result.panels:
+                            return await self._preview(
+                                result.panels[device], result.skipped
+                            )
+                        errors["file"] = "invalid_profile"
+                    else:
+                        self.inventory = result
+                        return await self.async_step_source_panel()
+                else:
+                    return await self._preview(*result)
         accept = ".csv,.xml,.xma,.zip,.axs,.axi" if self.mode == AMX else ".csv"
         return self.async_show_form(
             step_id="upload",

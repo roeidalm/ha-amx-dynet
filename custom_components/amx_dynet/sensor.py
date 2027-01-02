@@ -36,6 +36,7 @@ class Status(Local, SensorEntity):
         "registering",
         "waiting",
         "needs_panel",
+        "release_unconfirmed",
         "unsupported",
         "invalid_frame",
         "wrong_panel",

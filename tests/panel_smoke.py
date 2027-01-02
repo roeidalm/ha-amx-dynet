@@ -307,10 +307,12 @@ Unrecognized fixture line
         expect="invalid",
     )
     check(entry.modified_at == saved_revision, "rejected offers are atomic")
-    result = await learn(entry, "save", preview, origin=origin, **offer)
+    result = await learn(
+        entry, "save", preview, origin=origin, **offer, stage_devices=True
+    )
     await hass.async_block_till_done()
     check(
-        result == {"saved": 1}
+        result == {"saved": 1, "staged": 0}
         and entry.runtime_data.points[key]
         == {**before["points"][key], "proposal": {"type": "button"}}
         and key not in entry.options["review"]["marks"]
@@ -326,6 +328,54 @@ Unrecognized fixture line
     await learn(entry, "save", again, origin=origin, **offer, expect="invalid")
     await learn(entry, "discard", again)
     print("Studio existing-indicator offer, source isolation and repeat guard PASS")
+
+
+async def webconsole_drafts(hass, learn, entry):
+    """Group reviewed actions from one save. Old actions and false state stay out."""
+    labels = [
+        "סלון · מאוורר כיבוי",  # Its on command belongs to an earlier save.
+        "סלון · תאורה הדלקה",
+        "סלון · תאורה כיבוי",
+        "סלון · מזגן קירור",
+        "סלון · מזגן כיבוי",
+        "TV On",
+        "TV Off",
+        "TV State",  # A push must never supply a feedback slot.
+    ]
+    text = "\n".join(f"PUSH[11001:2:7,{n}]" for n in range(63, 71))
+    names = {f"channel 2 {n}": label for n, label in enumerate(labels, 63)}
+    selection = {"origin": "11001:7", "names": names, "stage_devices": True}
+    view = await learn(entry, "import", await learn(entry), text=text)
+    before = entry.modified_at
+    with patch("custom_components.amx_dynet.learn_api.MAX_DEVICES", 1):
+        await learn(entry, "save", view, **selection, expect="device_limit")
+    check(
+        entry.modified_at == before
+        and not entry.runtime_data.devices
+        and names.keys().isdisjoint(entry.runtime_data.points),
+        "exceeding the device cap rolls back the entire batch",
+    )
+    result = await learn(entry, "save", view, **selection)
+    await hass.async_block_till_done()
+    await learn(entry, "save", view, **selection, expect="stale")
+    devices = entry.runtime_data.devices
+    check(
+        result == {"saved": 8, "staged": 2}
+        and {d["kind"]: d["links"] for d in devices.values()}
+        == {
+            "light": {"on": "channel 2 64", "off": "channel 2 65"},
+            "climate": {"cool": "channel 2 66", "off": "channel 2 67"},
+        }
+        and all(d["room"] == "סלון" and not d["enabled"] for d in devices.values())
+        and all(p["type"] == "indicator" for p in entry.runtime_data.points.values()),
+        "only complete same-save groups become locked drafts",
+    )
+    for uid, draft in devices.items():
+        entity = hass.states.get(f"{draft['kind']}.amx_dynet_amx_{uid}")
+        check(entity and entity.state == "unavailable", "draft controls are inactive")
+    print(
+        "WebConsole locked light and AC drafts, source boundaries and atomic cap PASS"
+    )
 
 
 async def webconsole_walk(hass, learn, setup, accepted):
@@ -360,7 +410,9 @@ async def webconsole_walk(hass, learn, setup, accepted):
             and view["origins"]["11001:7"]["rows"][0]["key"] == key,
             "WebConsole deduplication, output and malformed input filtering",
         )
-        await learn(entry, "save", view, origin="11001:7", names={key: "מנורה"})
+        await learn(
+            entry, "save", view, origin="11001:7", names={key: "סלון · מאוורר הדלקה"}
+        )
         await hass.async_block_till_done()
         check(
             entry.runtime_data.points[key]["proposal"] == {"type": "button"}
@@ -368,6 +420,7 @@ async def webconsole_walk(hass, learn, setup, accepted):
             and not hass.states.get(button),
             "saved WebConsole actions require approval",
         )
+        await webconsole_drafts(hass, learn, entry)
         options = hass.config_entries.options
         fid = (await options.async_init(entry.entry_id))["flow_id"]
         await options.async_configure(fid, {"next_step_id": "enable"})
@@ -438,6 +491,15 @@ async def live_walk(hass, learn, setup):
                     dy, "save", live, origin="live", names=names, expect="invalid"
                 )
                 stopped = await learn(dy, "stop", live)
+                await learn(
+                    dy,
+                    "save",
+                    stopped,
+                    origin="live",
+                    names=names,
+                    stage_devices=True,
+                    expect="invalid",
+                )
                 await learn(
                     dy,
                     "save",

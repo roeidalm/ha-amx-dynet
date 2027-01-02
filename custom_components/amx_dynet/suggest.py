@@ -40,6 +40,18 @@ _SUFFIXES = {
 }
 _SLOTS = {suffix: slot for slot, names in _SUFFIXES.items() for suffix in names}
 _KINDS = {
+    "light": {
+        "light",
+        "lights",
+        "lighting",
+        "lamp",
+        "lamps",
+        "תאורה",
+        "תאורת",
+        "אור",
+        "מנורה",
+        "מנורות",
+    },
     "fan": {"fan", "מאוורר"},
     "climate": {"ac", "hvac", "מזגן", "מיזוג"},
     "cover": {"blind", "blinds", "shade", "shutter", "cover", "תריס", "וילון"},
@@ -79,7 +91,8 @@ def _kind(name, links):
         hints.add("climate")
     if links.keys() & {"play", "pause", "volume_up", "volume_down"}:
         hints.add("media_player")
-    if not hints:
+    if not hints or (hints == {"climate"} and links.keys() <= {"on", "off", "state"}):
+        # A power-only AC pair cannot establish which HVAC mode it selects.
         return "switch"
     return next(iter(hints)) if len(hints) == 1 else None
 

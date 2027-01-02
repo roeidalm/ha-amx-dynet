@@ -1,15 +1,46 @@
 """Per-entry admin learning sessions. Only explicit save changes HA options."""
 
+from secrets import token_hex
 from uuid import uuid4
 
 from homeassistant.components import websocket_api
 import voluptuous as vol
 
 from . import review
+from .backup import MAX_DEVICES
 from .const import AMX, DEMO, DOMAIN, DYNET
+from .devices import FEEDBACK
 from .inventory import from_feedback, from_studio, mappings, offer_button, role
 from .profile import MAX_POINTS
 from .studio import parse_notifications
+from .suggest import suggest_devices
+
+
+class DeviceLimit(ValueError):
+    """The entire batch of drafts must fit before any changes are saved."""
+
+
+def _stage_devices(points, devices, selected, origin):
+    """Only group commands chosen together from this one panel and system."""
+    result = dict(devices)
+    for candidate in suggest_devices(points, devices):
+        links = candidate["links"]
+        commands = {key for slot, key in links.items() if slot not in FEEDBACK}
+        if not commands or not commands <= selected:
+            continue
+        # A button named "state" is not evidence of a returned power state.
+        if any(
+            slot in FEEDBACK and key.startswith("channel ") and key in origin.rows
+            for slot, key in links.items()
+        ):
+            continue
+        if len(result) >= MAX_DEVICES:
+            raise DeviceLimit
+        uid = token_hex(6)
+        while uid in result:
+            uid = token_hex(6)
+        result[uid] = {**candidate, "enabled": False}
+    return result
 
 
 class Session:
@@ -103,6 +134,7 @@ class Session:
         walk = hub.walk
         snapshot = walk.snapshot()
         action = msg["action"]
+        staged = 0
         if action == "start" and not self.source and self.available(hub):
             if "labels" in msg and not isinstance(msg["labels"], list):
                 raise ValueError
@@ -116,6 +148,11 @@ class Session:
             self.reset()
         elif action == "import" and not self.source and hub.mode == AMX and parsed:
             events, skipped = parsed
+            if hub.webconsole:
+                origin = (entry.data["device"], entry.data["system"])
+                allowed = [item for item in events if item[:2] == origin]
+                skipped += len(events) - len(allowed)
+                events = allowed
             self.studio = from_studio(events)
             self.source = "studio"
             self.skipped = skipped + msg.get("omitted", 0)
@@ -130,8 +167,14 @@ class Session:
                 if self.source == "studio"
                 else from_feedback(snapshot["groups"])
             )
+            if (
+                hub.webconsole
+                and msg.get("origin")
+                != f"{entry.data['device']}:{entry.data['system']}"
+            ):
+                raise ValueError
             selected = sources.get(msg.get("origin"))
-            if not selected:
+            if not selected or (msg.get("checklist") and self.source != "live"):
                 raise ValueError
             offers = msg.get("offers", ())
             names = msg.get("names", {})
@@ -148,9 +191,18 @@ class Session:
                     offers=offers,
                 )
                 options = {**entry.options, "points": points}
-            if offers and "review" in options:
+            if msg.get("stage_devices"):
+                devices = _stage_devices(
+                    options["points"], hub.devices, set(names).union(offers), selected
+                )
+                staged = len(devices) - len(hub.devices)
+                if staged:
+                    options["devices"] = devices
+            if (offers or staged) and "review" in options:
                 options["review"] = review.revised(
-                    entry.options, options["points"], hub.devices
+                    entry.options,
+                    options["points"],
+                    options.get("devices", hub.devices),
                 )
             if msg.get("checklist"):
                 guide = walk.guide()
@@ -168,6 +220,7 @@ class Session:
         else:
             raise ValueError
         self.ticket = uuid4().hex
+        return staged
 
 
 def _loaded(hass, msg):
@@ -199,6 +252,7 @@ def _loaded(hass, msg):
         vol.Optional("names"): dict,
         vol.Optional("labels"): list,
         vol.Optional("offers"): list,
+        vol.Optional("stage_devices"): bool,
         vol.Optional("checklist"): bool,
         vol.Optional("text"): str,
         vol.Optional("omitted"): vol.All(int, vol.Range(min=0, max=524288)),
@@ -217,14 +271,16 @@ async def learn(hass, connection, msg):
         hub.learning_session = Session()
     session = hub.learning_session
     action = msg["action"]
-    if action in ("status", "pulse"):
-        if action == "pulse" and msg.get("ticket") != session.ticket:
-            connection.send_error(msg["id"], "stale", "Session changed.")
-            return
-        connection.send_result(msg["id"], session.preview(hub, pulse=action == "pulse"))
-        return
-    if msg.get("ticket") != session.ticket:
+    if action != "status" and msg.get("ticket") != session.ticket:
         connection.send_error(msg["id"], "stale", "Session changed.")
+        return
+    if "stage_devices" in msg and (action != "save" or session.source != "studio"):
+        connection.send_error(
+            msg["id"], "invalid", "Device drafts require input events."
+        )
+        return
+    if action in ("status", "pulse"):
+        connection.send_result(msg["id"], session.preview(hub, pulse=action == "pulse"))
         return
     parsed = None
     if action == "import":
@@ -247,15 +303,21 @@ async def learn(hass, connection, msg):
             connection.send_error(msg["id"], "stale", "Session changed.")
             return
     try:
-        session.change(hass, entry, msg, parsed)
+        staged = session.change(hass, entry, msg, parsed)
+    except DeviceLimit:
+        connection.send_error(
+            msg["id"], "device_limit", "Select fewer groups or save without drafts."
+        )
+        return
     except (ValueError, TypeError):
         connection.send_error(
             msg["id"], "invalid", "Check the learning session and selection."
         )
         return
     if action == "save":
-        connection.send_result(
-            msg["id"], {"saved": len(msg.get("names", {})) + len(msg.get("offers", ()))}
-        )
+        result = {"saved": len(msg.get("names", {})) + len(msg.get("offers", ()))}
+        if msg.get("stage_devices"):
+            result["staged"] = staged
+        connection.send_result(msg["id"], result)
     else:
         connection.send_result(msg["id"], session.preview(hub))

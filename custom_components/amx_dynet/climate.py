@@ -1,4 +1,4 @@
-"""AMX air conditioning with whole-degree Celsius setpoints."""
+"""AMX air conditioning with optional measured and target temperatures."""
 
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
@@ -18,7 +18,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class LocalClimate(Appliance, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_target_temperature_step = 1
+
+    @property
+    def target_temperature_step(self):
+        return 1 if "target" in self.links else None
 
     @property
     def hvac_modes(self):
@@ -29,9 +32,9 @@ class LocalClimate(Appliance, ClimateEntity):
 
     @property
     def supported_features(self):
-        features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.TURN_OFF
-        )
+        features = ClimateEntityFeature.TURN_OFF
+        if "target" in self.links:
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE
         # No generic power-on command can choose between heat and cool.
         if "heat" not in self.links:
             features |= ClimateEntityFeature.TURN_ON
@@ -99,6 +102,8 @@ class LocalClimate(Appliance, ClimateEntity):
         await self.command("off")
 
     async def async_set_temperature(self, **kwargs):
+        if "target" not in self.links:
+            raise ServiceValidationError("No temperature target is mapped")
         if kwargs.get(ATTR_HVAC_MODE) is not None:
             raise ServiceValidationError("Set HVAC mode and temperature separately")
         value = kwargs.get(ATTR_TEMPERATURE)

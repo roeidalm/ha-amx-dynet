@@ -5,10 +5,11 @@
       "user": {
         "title": "Choose a connection",
         "menu_options": {
-          "amx": "AMX NetLinx controller",
+          "amx": "AMX NetLinx · ICSP or offline planning",
           "dynet": "Separate Dynalite gateway",
           "listen": "Listen to Philips Dynalite already set up in HA",
-          "demo": "Offline demo"
+          "demo": "Offline demo",
+          "webconsole": "AMX WebConsole · direct HTTP (experimental)"
         }
       },
       "amx": {
@@ -32,11 +33,33 @@
         "data": {
           "host": "Gateway host"
         }
+      },
+      "webconsole": {
+        "title": "Use the existing iPad address",
+        "description": "On a trusted home network with authorized access, paste one real PUSH line from WebConsole Diagnostics for a known light. Setup reads status only. No new panel is registered. HTTP is unencrypted. Select HTTPS only for a trusted certificate matching the IP.",
+        "data": {
+          "host": "Controller IP address (optional port)",
+          "address": "PUSH line from the iPad",
+          "https": "Use HTTPS"
+        }
+      },
+      "web_login": {
+        "title": "WebConsole sign-in",
+        "description": "The controller requests HTTP Basic over verified HTTPS. Use an authorized account. Home Assistant stores these credentials in the configuration entry.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
       "invalid_host": "Check the host. Direct connections use a private IPv4 address with an optional :port.",
-      "invalid_panel": "Use an assigned number from 10000 to 19999 or leave blank."
+      "invalid_panel": "Use an assigned number from 10000 to 19999 or leave blank.",
+      "invalid_push": "Paste one complete PUSH line with the actual panel, port, system and channel.",
+      "web_auth": "Access denied or sign-in method unsupported. Only Basic over verified HTTPS is supported.",
+      "web_tls": "HTTPS verification failed. Check certificate, address and TLS support.",
+      "invalid_response": "No matching WebConsole status. Check the PUSH line, access and firmware compatibility.",
+      "cannot_connect": "No response from WebConsole. Check the network, IP and port."
     },
     "abort": {
       "already_configured": "Already configured."
@@ -51,12 +74,13 @@
           "panel": "Panel number",
           "observe": "Add observed signals",
           "enable": "Enable reviewed controls",
-          "connect": "Connect this plan to a controller",
+          "connect": "Connect this plan via ICSP",
           "devices": "Home devices",
           "tools": "Edit mappings and lock controls",
           "files": "Import, backup and restore",
           "learn": "Learn from one action",
-          "read_levels": "Refresh dimmer levels"
+          "read_levels": "Refresh dimmer levels",
+          "webconsole": "AMX WebConsole · direct HTTP (experimental)"
         }
       },
       "panel": {
@@ -101,7 +125,7 @@
       },
       "prepare": {
         "title": "{signal}",
-        "description": "Saved read-only. You can approve controls separately once a panel number has been assigned.",
+        "description": "Saved read-only. You can approve actions after connecting WebConsole or assigning a dedicated ICSP panel.",
         "data": {
           "name": "Name",
           "role": "Type"
@@ -249,7 +273,7 @@
       },
       "wire": {
         "title": "Choose actions and feedback",
-        "description": "Use distinct buttons. Without feedback the state stays unknown. Complete optional pairs together. Changing links creates a new entity. Saving without approval leaves the device disabled.",
+        "description": "Each command needs a distinct button. AC requires Cool and Off. Heat, measured temperature and target are optional. Without sufficient feedback the state stays unknown. Save without approval to keep this device disabled. Changing links creates a new entity.",
         "data": {
           "on": "On",
           "off": "Off",
@@ -287,6 +311,23 @@
         "data": {
           "source_panel": "Panel number and address count"
         }
+      },
+      "webconsole": {
+        "title": "Use the existing iPad address",
+        "description": "On a trusted home network with authorized access, paste one real PUSH line from WebConsole Diagnostics for a known light. Setup reads status only. No new panel is registered. HTTP is unencrypted. Select HTTPS only for a trusted certificate matching the IP.",
+        "data": {
+          "host": "Controller IP address (optional port)",
+          "address": "PUSH line from the iPad",
+          "https": "Use HTTPS"
+        }
+      },
+      "web_login": {
+        "title": "WebConsole sign-in",
+        "description": "The controller requests HTTP Basic over verified HTTPS. Use an authorized account. Home Assistant stores these credentials in the configuration entry.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
       }
     },
     "abort": {
@@ -318,7 +359,12 @@
       "no_signal": "No supported feedback arrived. Try again or use manual mapping.",
       "invalid_room": "Select signals and use up to 50 characters for the room.",
       "invalid_target": "Use an unused address of the same type.",
-      "wiring": "Use distinct commands. Pair play and pause, and volume up and down. Heat requires separate power and heating indicators."
+      "wiring": "Use distinct commands. Pair play and pause, and volume up and down. Heating feedback requires a Heat button and separate power feedback.",
+      "invalid_push": "Paste one complete PUSH line with the actual panel, port, system and channel.",
+      "web_auth": "Access denied or sign-in method unsupported. Only Basic over verified HTTPS is supported.",
+      "web_tls": "HTTPS verification failed. Check certificate, address and TLS support.",
+      "invalid_response": "No matching WebConsole status. Check the PUSH line, access and firmware compatibility.",
+      "cannot_connect": "No response from WebConsole. Check the network, IP and port."
     }
   },
   "selector": {
@@ -340,7 +386,8 @@
         "fan": "Fan",
         "cover": "Cover",
         "climate": "Air conditioner",
-        "media_player": "Media player"
+        "media_player": "Media player",
+        "light": "Light with On and Off buttons"
       }
     }
   },
@@ -362,7 +409,8 @@
           "disconnected": "Disconnected",
           "no_greeting": "No greeting received",
           "unconfirmed": "Panel registration unconfirmed",
-          "offline": "Preparing offline"
+          "offline": "Preparing offline",
+          "release_unconfirmed": "Release unconfirmed. Check the device before reloading."
         }
       },
       "latest": {

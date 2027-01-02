@@ -17,14 +17,14 @@
     {% set tile = dict(type='tile', entity=id) -%}
     {% set flags = state_attr(id, 'supported_features') | int(0) -%}
     {% set features = [] -%}
-    {% set power = domain in ('switch', 'fan', 'media_player') -%}
+    {% set power = domain in ('switch', 'fan', 'media_player') or (domain == 'light' and state_attr(id, 'amx_device')) -%}
     {% if power or domain in ('light', 'cover', 'climate') -%}
       {% set tile = dict(tile, tap_action=details, icon_tap_action=details) -%}
     {% endif -%}
     {% if domain == 'button' -%}
       {% set press = dict(action='perform-action', perform_action='button.press', target=dict(entity_id=id), confirmation=true) -%}
       {% set tile = dict(tile, tap_action=press, icon_tap_action=press) -%}
-    {% elif domain == 'light' -%}
+    {% elif domain == 'light' and not power -%}
       {% set features = [dict(type='light-brightness')] -%}
     {% elif domain == 'cover' -%}
       {% set features = [dict(type='cover-open-close')] -%}

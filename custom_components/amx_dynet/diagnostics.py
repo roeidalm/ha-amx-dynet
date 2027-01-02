@@ -8,6 +8,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
     return {
         "mode": hub.mode,
         "status": hub.status,
+        "webconsole": hub.webconsole,
         "panel_configured": bool(hub.panel_id),
         "mapped": len(hub.points),
         "coverage": coverage(hub.points, hub.seen),
