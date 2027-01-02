@@ -1,5 +1,6 @@
 """Reduce authorized observations to proposals without granting control."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from .const import AMX, DYNET, READ_AS, normalize, readonly
@@ -52,18 +53,46 @@ def role(source, key):
     return READ_AS[key.split()[0]]
 
 
-def mappings(inventory, names, source, mode, points):
-    """Validate the complete selection first. Existing mappings are immutable."""
+def offer_button(source, key, item):
+    """Only a Studio push can add a locked proposal to an existing indicator."""
+    if (
+        source != "studio"
+        or not isinstance(key, str)
+        or not key.startswith("channel ")
+        or not isinstance(item, Mapping)
+        or item.get("type") != "indicator"
+        or "proposal" in item
+    ):
+        return False
+    try:
+        return normalize(key, AMX) == key
+    except ValueError:
+        return False
+
+
+def mappings(inventory, names, source, mode, points, *, offers=()):
+    """Stage new points and explicitly selected proposals without mutating input."""
     if (
         mode not in (AMX, DYNET)
         or source not in ("live", "studio")
         or (source == "studio" and mode != AMX)
         or not isinstance(names, dict)
-        or not names
+        or not isinstance(offers, (list, tuple))
+        or not (names or offers)
+        or len(offers) > len(points)
         or len(points) + len(names) > MAX_POINTS
     ):
         raise ValueError
     result = dict(points)
+    for key in offers:
+        # A second reference to the same key already has a proposal and fails.
+        if (
+            not isinstance(key, str)
+            or key not in inventory.rows
+            or not offer_button(source, key, result.get(key))
+        ):
+            raise ValueError
+        result[key] = {**result[key], "proposal": {"type": "button"}}
     for key, value in names.items():
         if key not in inventory.rows or key in points or normalize(key, mode) != key:
             raise ValueError

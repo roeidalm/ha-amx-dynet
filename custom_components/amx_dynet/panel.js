@@ -239,7 +239,7 @@
       if (this.walkOpen) return;
       this.walkOpen = true;
       try {
-        if (!customElements.get("amx-dynet-learning")) await import("/amx_dynet_panel/walk.js?v=0.5.0");
+        if (!customElements.get("amx-dynet-learning")) await import("/amx_dynet_panel/walk.js?v=0.6.0");
         const learner = document.createElement("amx-dynet-learning");
         this.root.append(learner);
         await learner.open(this, { css, icon, escape, opts });

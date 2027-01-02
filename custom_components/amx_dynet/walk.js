@@ -87,6 +87,40 @@
       .bottom{gap:6px}.footerNote{flex-basis:130px}#count{flex-basis:100%;order:-1}
       .summary{font-size:13px}.totals strong{font-size:16px}
     }
+
+    .agenda textarea{font:inherit;line-height:1.7}
+    .agenda .summary{margin:0 0 14px}
+    .agenda label{font-weight:600}
+    .stage{padding:clamp(16px,4vw,26px);color:#fff;background:#112f44;border-radius:13px;--cue:#ffd58d}
+    .stage[data-phase=press]{--cue:#7fe8ce}
+    .stage .prompt{color:var(--cue);font-size:19px;font-weight:700}
+    .stage .counter{font-weight:500;color:#cee1ed}
+    .stage .rail{gap:5px}
+    .readout{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0 20px;min-height:117px}
+    .readout strong{font-size:clamp(24px,4.5vw,36px);line-height:1.25;overflow-wrap:anywhere}
+    .readout time{display:grid;place-content:center;flex:0 0 auto;width:73px;aspect-ratio:1;border-radius:50%;border:4px solid var(--cue);font-weight:650;font-size:32px;color:var(--cue)}
+    .stage .upnext{border-top:1px solid #436075;padding-block-start:13px;color:#daeaf2;overflow-wrap:anywhere}
+    .progressNote{display:flex;gap:8px;align-items:center;color:var(--muted);margin:14px 0 2px;min-height:28px}
+    .progressNote bdi{overflow-wrap:anywhere}
+    .outcome{margin:12px 0 8px;border-block:1px solid var(--fine)}
+    .outcome li{display:grid;grid-template-columns:1.15fr 1fr;gap:8px;padding:9px 0;overflow-wrap:anywhere;align-items:baseline}
+    .outcome li+li{border-top:1px solid var(--fine)}
+    .outcome ol{padding:0;margin:0}
+    .outcome .pass{color:var(--sea);font-weight:600}
+    .outcome span small{font-size:12px;text-align:match-parent;direction:inherit;unicode-bidi:plaintext}
+    .guide-note{color:var(--muted);margin-block:6px 14px}
+    .upgrade{font-size:13px;color:var(--sea)}
+    .record .upgrade input{margin-inline-end:6px;vertical-align:middle}
+    .body .checklist{margin:14px 0;font-size:14px}
+    .pendingList{max-height:180px;overflow:auto}
+    .body .summary code{font-size:inherit}
+    @media(max-width:540px){
+      .readout time{width:58px;font-size:26px;border-width:3px}
+      .stage .prompt{font-size:17px}
+      .stage .counter{font-size:14px}
+      .readout strong{font-size:24px}
+      .agenda textarea{font-size:16px}
+    }
   `;
   class Learning extends HTMLElement {
     constructor() {
@@ -123,7 +157,7 @@
         else if (target.id === "all") {
           this.root.querySelectorAll(".choose").forEach((box) => (box.checked = target.checked));
           this.updateCount();
-        } else if (target.matches(".choose")) this.updateCount();
+        } else if (target.matches(".choose,.offer,#checklist")) this.updateCount();
       });
       this.modal.oncancel = (e) => {
         e.preventDefault();
@@ -140,6 +174,7 @@
       });
     }
     disconnectedCallback() {
+      clearInterval(this.tick);
       clearTimeout(this.timer);
       if (this.modal?.open) this.modal.close();
     }
@@ -154,6 +189,7 @@
       clearTimeout(this.timer);
       const { revision, entry_id } = c;
       try {
+        const sent = performance.now();
         const reply = await this.panel._hass.callWS({
           type: "amx_dynet/learn",
           entry_id,
@@ -165,11 +201,16 @@
         if (!this.isConnected) return;
         if (action === "save") {
           this.panel.learnDrafts?.delete(this.c.entry_id);
-          this.panel.reset("map");
-          this.panel.toast(t("נשמרו לקריאה בלבד", "Saved read-only") + " · " + reply.saved);
+          this.panel.reset(reply.saved ? "map" : "expected");
+          this.panel.toast(
+            reply.saved
+              ? t("נשמרו לקריאה בלבד", "Saved read-only") + " · " + reply.saved
+              : t("רשימת האייפד נשמרה", "iPad checklist saved"),
+          );
           this.modal.close();
           return;
         }
+        this.elapsed = performance.now() - sent;
         this.data = reply;
         this.panel.learnDrafts ??= new Map();
         const drafts = this.panel.learnDrafts.get(this.c.entry_id);
@@ -180,9 +221,16 @@
           this.origin = undefined;
         }
         this.paint();
-        if (reply.active) this.timer = setTimeout(() => this.request("status"), 1100);
+        if (reply.active) {
+          const guided = !!reply.guide;
+          const delay = guided
+            ? Math.min(700, Math.max(120, reply.guide.remaining_ms - this.elapsed / 2 + 25))
+            : 1100;
+          this.timer = setTimeout(() => this.request(guided ? "pulse" : "status"), delay);
+        }
       } catch (error) {
         if (error.code === "stale") {
+          clearInterval(this.tick);
           if (this.get(".sheet")) {
             this.remember();
             this.stale = true;
@@ -285,6 +333,124 @@
     btn(id, label, style = "", disabled = false) {
       return `<button type="button" data-do="${id}" class="${style}" ${disabled ? "disabled" : ""}>${label}</button>`;
     }
+
+    showAgenda() {
+      const { t, escape } = this;
+      const demo = this.c.mode === "demo";
+      let pending = this.c.expected.filter((x) => !x.key).map((x) => x.name);
+      if (demo && !pending.length)
+        pending = t(
+          ["אור בסלון", "טמפרטורה במטבח", "דימר בסלון"],
+          ["Living room light", "Kitchen temperature", "Living room dimmer"],
+        );
+      const names = this.guideDraft ?? pending.join("\n");
+      this.get(".body").innerHTML = `<section class="agenda">
+        <h3>${t("לימוד לפי שמות", "Learn by name")}</h3>
+        <p>${t("בכל שלב יופיע שם של פעולה. לחצו פעם אחת בתוך ארבע שניות והמתינו לשם הבא. אם אין משוב, השם יישאר לבירור.", "Each step shows one action. Press once within four seconds, then wait for the next name. Missing reports stay unresolved.")}</p>
+        <label for="agenda">${t("שם אחד בכל שורה", "One name per line")}</label>
+        <textarea id="agenda" rows="5" dir="auto" spellcheck="false" placeholder="${t("תאורת סלון&#10;תריס מטבח", "Living room light&#10;Kitchen blind")}">${escape(names)}</textarea>
+        <small class="summary">${t("עד 120 שמות שונים, עד 75 תווים לשם. הוסיפו שם חדר כדי להבדיל בין פעולות זהות.", "Up to 120 distinct names of 75 characters each. Include room names to distinguish duplicates.")}</small>
+        <small>${demo ? t("הדגמה בלבד. לחצו על דימוי משוב בזמן שמוצגת הפעולה.", "Demo only. Select Sample report while each action is shown.") : t("בחרו רק פעולות שבטוח להפעיל בבית. הסבב אוסף משוב בלבד. השאירו את המסך פתוח בזמן הבדיקה.", "Use only safe actions. HA collects feedback only. Keep this view open throughout the test.")}</small>
+      </section>`;
+      this.get(".bottom").innerHTML =
+        this.btn("back", t("חזרה", "Back")) +
+        `<small id="duration" class="footerNote"></small>` +
+        this.btn("begin", t("התחלת סבב", "Begin"), "primary");
+      const textarea = this.get("#agenda");
+      textarea.oninput = () => {
+        this.warn();
+        this.guideDraft = textarea.value;
+        const n = this.agendaNames().length;
+        this.get("#duration").textContent = n
+          ? t("משך משוער", "Duration") +
+            " · " +
+            Math.floor((n * 6 + 3) / 60) +
+            ":" +
+            String((n * 6 + 3) % 60).padStart(2, "0")
+          : "";
+        this.get('[data-do="begin"]').disabled = n === 0 || n > 120;
+      };
+      textarea.oninput();
+    }
+    agendaNames() {
+      return this.get("#agenda")
+        .value.split(/\r?\n/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    }
+    showStep() {
+      const { t, data: d, escape } = this,
+        g = d.guide;
+      const slot = g.current || g.slots[g.index];
+      const current = g.labels[g.index];
+      const upcoming = g.labels[g.index + 1];
+      const demo = this.c.mode === "demo";
+      const key = g.index + "-" + g.phase;
+      const intro = g.phase === "intro",
+        press = g.phase === "press";
+      const remaining = Math.max(0, g.remaining_ms - this.elapsed);
+      const instruction = intro
+        ? t("התכוננו", "Get ready")
+        : press
+          ? t("לחצו עכשיו", "Press now")
+          : t("המתינו", "Wait");
+      if (this.get(".stage")?.dataset.slot !== key) {
+        this.get(".body").innerHTML = `<section class="stage" data-slot="${key}" data-phase="${g.phase}">
+          <div class="rail"><span class="prompt">${instruction}</span><span class="counter">${g.index + 1} ${t("מתוך", "of")} ${g.labels.length}</span></div>
+          <div class="readout"><strong role="status"><bdi>${escape(current)}</bdi></strong><time dir="ltr"></time></div>
+          <div class="upnext">${upcoming ? t("הבא בתור", "Next") + " · <bdi>" + escape(upcoming) + "</bdi>" : t("פעולה אחרונה בסבב", "Last action in this session")}</div></section>
+          <div class="progressNote"></div>`;
+        this.get(".body").scrollTop = 0;
+      }
+      if (!this.get('[data-do="stop"]')) {
+        this.get(".bottom").innerHTML =
+          `<small class="footerNote">${t("הסבב יסתיים אוטומטית", "The session ends automatically")}</small>` +
+          (demo ? this.btn("sample", t("דימוי משוב", "Sample report"), "outlined") : "") +
+          this.btn("stop", t("סיום מוקדם", "Finish early"), "primary");
+      }
+      const info = this.get(".progressNote");
+      info.textContent = intro
+        ? t("אל תלחצו עדיין. ממתינים לתחילת הסבב.", "Wait for the start signal.")
+        : slot.keys.length === 0
+          ? t("טרם התקבל משוב בשלב הזה", "No report in this step yet")
+          : slot.keys.length === 1
+            ? t("התקבל משוב", "Report received") + " · " + slot.keys[0]
+            : t("התקבלו כמה משובים, נדרשת בדיקה", "Multiple signals received. Review needed.");
+      const prompt = this.get(".prompt"),
+        timer = this.get("time"),
+        sample = this.get('[data-do="sample"]');
+      const deadline = performance.now() + remaining;
+      clearInterval(this.tick);
+      const tick = () => {
+        const left = Math.max(0, deadline - performance.now());
+        timer.textContent = left ? String(Math.ceil(left / 1000)) : "–";
+        if (sample) sample.disabled = !press || !left;
+        prompt.textContent = left ? instruction : t("המתינו", "Wait");
+        if (!left) clearInterval(this.tick);
+      };
+      this.tick = setInterval(tick, 100);
+      tick();
+    }
+    guideResults(g) {
+      if (!g) return "";
+      const { t, escape } = this;
+      const states = {
+        unique: t("הצעה לפי תזמון", "Possible match"),
+        missing: t("אין משוב", "No report"),
+        shared: t("כתובת משותפת", "Shared address"),
+        multiple: t("כמה כתובות", "Multiple addresses"),
+        uncertain: t("ללא שינוי", "Unchanged"),
+        incomplete: t("לא הושלם", "Incomplete"),
+      };
+      const unresolved = g.slots.filter((x) => !x.key);
+      return `<section class="outcome">
+        <details ${g.slots.length <= 5 ? "open" : ""}><summary>${t("הצעות לשמות", "Name suggestions")} · ${g.slots.length - unresolved.length} ${t("מתוך", "of")} ${g.slots.length}</summary>
+        <ol>${g.slots.map((slot, i) => `<li><bdi>${i + 1}. ${escape(slot.name)}</bdi><span class="${slot.key ? "pass" : ""}">${states[slot.status] || states.incomplete}<small dir="ltr">${escape(slot.keys.slice(0, 3).join(", "))}${slot.keys.length > 3 ? " …" : ""}</small></span></li>`).join("")}</ol></details>
+        <small class="guide-note">${t("בדקו את השמות לפני השמירה. משוב מאוחר או פעילות אחרת בבית עלולים להטעות.", "Check each suggestion before saving. Late reports or other activity can cause false matches.")} ${g.ignored ? t("אירועי רקע", "Background events") + " · " + g.ignored : ""}</small>
+        ${unresolved.length ? `<details><summary>${t("שמות לסבב נוסף", "Names to retry")} (${unresolved.length})</summary><textarea readonly rows="3" dir="auto" aria-label="${t("שמות לבירור", "Unresolved names")}">${escape(unresolved.map((x) => x.name).join("\n"))}</textarea></details>` : ""}
+      </section>`;
+    }
+
     paint() {
       const { data: d, t, escape } = this;
       const btn = this.btn.bind(this);
@@ -292,6 +458,7 @@
         foot = this.get(".bottom");
       const demo = this.c.mode === "demo",
         amx = this.c.mode === "amx";
+      if (!d.active) clearInterval(this.tick);
       if (!d.source) {
         this.method ??= amx ? "studio" : "live";
         const studio = this.method === "studio";
@@ -315,14 +482,15 @@
           body.innerHTML =
             chooser +
             `<h3>${t("סבב אחד לכל החדר", "One pass through the room")}</h3>
-          <p>${t("התחילו ולחצו על פעולה מוכרת אחת בכל פעם. חכו כשתי שניות בין לחיצות. בסיום תוכלו לשמור את המשובים יחד כחיישנים.", "Start and use one known action at a time, about two seconds apart. At the end, save the reports together as sensors.")}</p>
+          <p>${t("בחרו לימוד לפי שמות כדי לקבל הנחיות לפי רשימת האייפד. בסבב חופשי לחצו על פעולה מוכרת אחת בכל פעם במרווח של כשתי שניות.", "Learn by name follows your iPad checklist. For a free session, use one known action at a time about two seconds apart.")}</p>
           <div class="strip"><strong>${t("חיווי בלבד", "Feedback only")}</strong><small>${t("נקלט רק מה שמגיע לחיבור הזה. משוב אינו מוכיח מה הייתה כתובת הלחיצה. גם פעולות אחרות בבית עשויות להופיע.", "Only reports delivered to this connection appear. A report cannot prove which button was pressed. Other activity may appear.")}</small></div>
           ${demo ? `<p>${t("בהדגמה תוכלו לדמות משוב בלחיצה. אין חיבור לבית.", "Use the sample button to simulate reports. No home connection.")}</p>` : ""}
           ${!d.available ? `<p>${amx ? t("נדרש חיבור פעיל עם מספר פאנל נפרד שהוקצה ל־HA. אפשר לייבא מ־Studio גם בלי חיבור.", "Use an active connection with an ID assigned to HA, or import Studio events offline.") : t("נדרש חיבור ישיר פעיל לשער DyNet.", "An active direct DyNet connection is required.")}</p>` : ""}`;
-          foot.innerHTML = `<small class="footerNote">${t("עד 20 דקות או 4,096 אירועים", "Up to 20 minutes or 4,096 events")}</small>${btn("start", t("התחלת לימוד", "Start learning"), "primary", !d.available)}`;
+          foot.innerHTML = `<small class="footerNote">${t("עד 20 דקות או 4,096 אירועים", "Up to 20 minutes or 4,096 events")}</small>${btn("start", t("סבב חופשי", "Free session"), "outlined", !d.available)}${btn("agenda", t("לימוד לפי שמות", "Learn by name"), "primary", !d.available)}`;
         }
         return;
       }
+      if (d.active && d.guide) return this.showStep();
       if (d.active) {
         const m = Math.floor(d.remaining / 60),
           s = String(d.remaining % 60).padStart(2, "0");
@@ -368,6 +536,14 @@
       this.rows = selected?.rows || [];
       const fresh = this.rows.filter((r) => !r.existing);
       const live = d.source === "live";
+      const offers = this.rows.filter((row) => row.can_offer);
+      const keepList = !!d.guide && !demo;
+      const editable = fresh.length || offers.length || keepList;
+      const suggestions = new Map(
+        (d.guide?.slots || [])
+          .filter((slot) => slot.status === "unique" && slot.key)
+          .map((slot) => [slot.key, slot.name]),
+      );
       const description = live
         ? t(
             "קבוצות סמוכות בזמן עשויות לכלול כמה פעולות. הכתובות יישמרו כחיישנים בלבד.",
@@ -379,11 +555,12 @@
           );
       body.innerHTML = `${reasons[d.reason] ? `<p class="danger">${reasons[d.reason]}</p>` : ""}
       ${selector}
+      ${this.guideResults(d.guide)}
       <div class="totals"><strong>${t("אירועים", "Events")} ${d.events}</strong>${d.skipped ? t("דולגו", "Skipped") + " " + d.skipped : ""}${selected ? " · " + t("כתובות חדשות", "New addresses") + " " + fresh.length + " · " + t("קיימות", "Existing") + " " + (this.rows.length - fresh.length) : ""}</div>
       <small>${description}</small>
       ${selected && !this.rows.length ? `<p>${t("לא התקבל משוב. אין להסיק מכך שהכפתור לא פועל.", "No reports received. The button may still work.")}</p>` : ""}
       ${
-        !fresh.length
+        !fresh.length || d.guide
           ? ""
           : `<details id="naming"><summary>${t("שמות לפי סדר הלחיצות", "Name in order")}</summary><p>${t("שם לכל כתובת חדשה לפי סדר ההופעה הראשון. בדקו את ההתאמה לפני השמירה, במיוחד אם היו כפילויות או משובים יחד.", "One name per new address in first-seen order. Check alignment before saving, especially with repeated or grouped events.")}</p>
       <textarea id="names" rows="4" dir="auto" aria-label="${t("שמות", "Names")}">${escape(
@@ -393,45 +570,57 @@
           .join("\n"),
       )}</textarea>
       ${btn("name", t("התאמת שמות", "Apply names"), "outlined")}</details>
-      <p class="mini"><label class="mini"><input id="all" type="checkbox" checked>${t("בחירת כל החדשות", "Select all new")}</label></p>`
+      `
       }
+      ${fresh.length ? `<p class="mini"><label class="mini"><input id="all" type="checkbox" checked>${t("בחירת כל החדשות", "Select all new")}</label></p>` : ""}
+      ${offers.length ? `<p class="summary">${t("זוהו לחיצות בכתובות של חיישנים קיימים. אפשר לסמן אותם כדי להוסיף הצעות לכפתורים נעולים. השמות והחדרים יישמרו. סימוני בדיקה וקישורים קודמים של המיפוי ידרשו בדיקה חוזרת.", "Studio detected pushes on existing sensor addresses. Select them to add locked button proposals. Names and rooms are preserved. Recheck related test marks and links.")}</p>` : ""}
+      ${keepList ? `<label class="mini checklist"><input type="checkbox" id="checklist" checked>${t("לשמור את כל שמות הסבב ברשימת האייפד, כולל החוסרים", "Keep all names on the iPad checklist, including unresolved actions")}</label>` : ""}
       <div class="sheet">${this.rows
         .map((row, i) => {
           const type =
             row.role === "button"
               ? t("כפתור לא מאושר", "Unapproved button")
               : t("חיווי בלבד", "Read only");
-          return `<div class="record">${row.existing ? this.icon("check") : `<input type="checkbox" checked class="choose" data-index="${i}" aria-label="${escape(row.key)}">`}
-          <div><bdi dir="ltr">${escape(row.key)}</bdi><small>${row.existing ? t("קיים", "Existing") : type} · ×${row.hits} ${row.mixed ? t("· עם משובים נוספים", "· grouped") : ""}</small></div>
-          ${row.existing ? `<span class="occupied"><bdi>${escape(row.existing)}</bdi></span>` : `<input type="text" maxlength="75" class="rename" dir="auto" id="label${i}" aria-label="${t("שם", "Name")} ${escape(row.key)}" placeholder="${escape(row.key)}">`}</div>`;
+          return `<div class="record">${row.can_offer ? `<input type="checkbox" class="offer" data-index="${i}" aria-label="${t("הוספת הצעה", "Add proposal")} ${escape(row.key)}">` : row.existing ? this.icon("check") : `<input type="checkbox" ${!d.guide || suggestions.has(row.key) ? "checked" : ""} class="choose" data-index="${i}" aria-label="${escape(row.key)}">`}
+          <div><bdi dir="ltr">${escape(row.key)}</bdi><small>${row.can_offer ? t("הוספת הצעת כפתור", "Add button proposal") : row.existing ? t("קיים", "Existing") : type} · ×${row.hits} ${row.mixed ? t("· עם משובים נוספים", "· grouped") : ""}</small></div>
+          ${row.existing ? `<span class="occupied"><bdi>${escape(row.existing)}</bdi></span>` : `<input type="text" maxlength="75" class="rename" value="${escape(suggestions.get(row.key) || "")}" dir="auto" id="label${i}" aria-label="${t("שם", "Name")} ${escape(row.key)}" placeholder="${escape(row.key)}">`}</div>`;
         })
         .join("")}</div>`;
       foot.innerHTML = `${btn("discard", t("ניקוי הסבב", "Clear session"), "danger")}
-        ${fresh.length ? `<small class="footerNote" id="count"></small>${btn("save", t("שמירה לקריאה בלבד", "Save read-only"), "primary")}` : btn("close", t("סגירה", "Close"), "outlined")}`;
-      if (fresh.length) {
+        ${editable ? `<small class="footerNote" id="count"></small>${btn("save", t("שמירה לקריאה בלבד", "Save read-only"), "primary")}` : btn("close", t("סגירה", "Close"), "outlined")}`;
+      if (editable) {
         this.restore();
         this.updateCount();
       }
     }
     remember() {
-      if (!this.origin || !this.data || !this.get("#names")) return;
+      if (!this.origin || !this.data || !this.get(".sheet")) return;
       const draft = this.panel.learnDrafts?.get(this.c.entry_id);
       if (draft?.ticket !== this.data.ticket) return;
       const values = new Map();
-      for (const box of this.root.querySelectorAll(".choose")) {
+      for (const box of this.root.querySelectorAll(".choose,.offer")) {
         const i = box.dataset.index;
-        values.set(this.rows[i].key, [box.checked, this.get("#label" + i).value]);
+        values.set(this.rows[i].key, [box.checked, this.get("#label" + i)?.value, box.className]);
       }
-      draft.items.set(this.origin, { values, names: this.get("#names").value });
+      draft.items.set(this.origin, {
+        values,
+        names: this.get("#names")?.value,
+        checklist: this.get("#checklist")?.checked,
+      });
     }
     restore() {
       const draft = this.panel.learnDrafts?.get(this.c.entry_id)?.items.get(this.origin);
       if (!draft) return;
-      this.get("#names").value = draft.names;
-      for (const box of this.root.querySelectorAll(".choose")) {
+      if (this.get("#names") && draft.names !== undefined) this.get("#names").value = draft.names;
+      if (this.get("#checklist") && draft.checklist !== undefined)
+        this.get("#checklist").checked = draft.checklist;
+      for (const box of this.root.querySelectorAll(".choose,.offer")) {
         const i = box.dataset.index;
         const saved = draft.values.get(this.rows[i].key);
-        if (saved) [box.checked, this.get("#label" + i).value] = saved;
+        if (saved && saved[2] === box.className) {
+          box.checked = saved[0];
+          if (this.get("#label" + i)) this.get("#label" + i).value = saved[1];
+        }
       }
     }
 
@@ -442,17 +631,33 @@
         return box.checked;
       }).length;
       const all = this.get("#all");
-      all.indeterminate = n > 0 && n < boxes.length;
-      all.checked = n === boxes.length;
-      this.get('[data-do="save"]').disabled = n === 0 || n > this.data.free;
+      if (all) {
+        all.indeterminate = n > 0 && n < boxes.length;
+        all.checked = n === boxes.length;
+      }
+      const added = this.root.querySelectorAll(".offer:checked").length;
+      const possible = this.root.querySelectorAll(".offer").length;
+      const save = this.get('[data-do="save"]');
+      const listOnly = n + added === 0 && !!this.get("#checklist")?.checked;
+      save.disabled = (!listOnly && n + added === 0) || n > this.data.free;
+      save.textContent = listOnly
+        ? this.t("שמירת הרשימה בלבד", "Save checklist only")
+        : this.t("שמירה לקריאה בלבד", "Save read-only");
+      if (listOnly) {
+        this.get("#count").textContent = this.t(
+          "שמות בלבד, ללא יצירת חיישנים",
+          "Names only. No sensors will be created.",
+        );
+        return;
+      }
       this.get("#count").textContent =
         n > this.data.free
           ? this.t("נותרו מקומות", "Available slots") + " · " + this.data.free
           : this.t("נבחרו", "Selected") +
             " " +
-            n +
+            (n + added) +
             this.t(" מתוך ", " of ") +
-            boxes.length +
+            (boxes.length + possible) +
             " · " +
             this.t("השמירה מסיימת את הסבב", "Saving ends this session");
     }
@@ -564,6 +769,26 @@
         this.paint();
         return;
       }
+      if (op === "agenda") return this.showAgenda();
+      if (op === "back") return this.paint();
+      if (op === "begin") {
+        const labels = this.agendaNames();
+        if (
+          !labels.length ||
+          labels.length > 120 ||
+          labels.some((name) => name.length > 75) ||
+          new Set(labels.map((name) => name.replace(/\s+/g, " ").toLowerCase())).size !== labels.length
+        ) {
+          this.warn(
+            t(
+              "בדקו שאין שמות כפולים. אפשר להוסיף עד 120 שמות שונים, עד 75 תווים לשם.",
+              "Use 1–120 different names up to 75 characters each.",
+            ),
+          );
+          return;
+        }
+        return this.request("start", { labels });
+      }
       if (op === "parse") return this.submit(this.get("#paste").value);
       if (op === "file") return this.get("#file").click();
       if (op === "follow") return this.beginFollow();
@@ -607,7 +832,15 @@
             key = this.rows[i].key;
           names[key] = this.get("#label" + i).value.trim() || key;
         });
-        return this.request("save", { origin: this.origin, names });
+        const offers = [...this.root.querySelectorAll(".offer:checked")].map(
+          (el) => this.rows[el.dataset.index].key,
+        );
+        return this.request("save", {
+          origin: this.origin,
+          names,
+          offers,
+          checklist: !!this.get("#checklist")?.checked,
+        });
       }
       if (["start", "stop", "discard", "sample"].includes(op)) return this.request(op);
     }

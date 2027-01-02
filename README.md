@@ -6,11 +6,13 @@ Connect a local AMX NetLinx controller or a separate Philips Dynalite gateway to
 
 ## Installation
 
-Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.5.0.zip` into your HA configuration folder.
+Requires **Home Assistant 2026.8.0 or later** and a working HACS installation. Open the install link above or add `https://github.com/roeidalm/ha-amx-dynet` as a HACS custom repository of type **Integration**. Download **AMX & DyNet Local**, restart Home Assistant and select [Add integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=amx_dynet). For a manual installation, extract the release asset `amx_dynet-0.6.0.zip` into your HA configuration folder.
 
 For bulk setup, open **Configure → Import, backup and restore → Import from a file**. Use a [UTF-8 CSV](examples/panel.csv), TPanel XML pages or a sanitized NetLinx source file (.axs or .axi). Imports keep existing mappings and start read-only. Select verified actions under **Enable reviewed controls**. **Manage mappings and check gaps** compares the recent observation list with saved mappings. Use **Switch to read-only** to stop control and retain the mapping proposals. See [compatible formats and protected connections](TECHNICAL.md).
 
 **Learn a whole room.** In the admin sidebar open **AMX & DyNet → Learn**. For actual AMX input events, use authorized NetLinx Studio Notifications filtered to the existing panel. Paste the input lines once after pressing the known buttons or select a text file. When supported, start following an append-only text file before pressing buttons. This works with an offline AMX entry. For an active AMX or direct DyNet connection, **Live feedback** can collect incoming reports without Studio. Live reports create sensors only. Review new addresses in first-seen order, optionally supply names in bulk and save once. Control always requires a separate review. [Procedure and limits](TECHNICAL.md#continuous-learning).
+
+**Learn by name.** Choose Live feedback → Learn by name. Check your action list, then follow the four-second prompts on a second screen while operating the iPad. Wait two seconds between prompts. A missing action leaves a gap in its own step. Only a distinct changed signal can suggest a sensor name. Confirm the suggestions before saving. The demo supports a simulated report button.
 
 **Check for gaps.** After setup, admins can open **AMX & DyNet** in the HA sidebar. Paste the names from the iPad one per line, review suggested links and check off each action after testing it. Export a CSV of all three lists. The list is entered manually. The integration has no access to the tablet. A matching name or a feedback packet cannot establish successful operation.
 
@@ -18,7 +20,7 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 
 ## התקנה ובדיקה בעברית
 
-רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.5.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
+רכיב ניסיוני ל־Home Assistant שמאפשר לבחור בין בקר AMX NetLinx לשער Philips Dynalite. גרסה 0.6.0 נבדקה מול מדמים בלבד. **לבדיקה הראשונה של AMX צריך רק את כתובת ה־IP המקומית של הבקר.** אין צורך למחוק דבר מהאייפד.
 
 1. פתחו את [הרכיב ב־HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=roeidalm&repository=ha-amx-dynet&category=integration) והורידו את **AMX & DyNet Local**. לחלופין הוסיפו את `https://github.com/roeidalm/ha-amx-dynet` תחת **Custom repositories** מסוג **Integration**. נדרשת גרסת Home Assistant ‏2026.8.0 ומעלה.
 2. הפעילו את Home Assistant מחדש. עברו להגדרות ← מכשירים ושירותים ← הוספת אינטגרציה וחפשו **AMX & DyNet Local**.
@@ -51,14 +53,24 @@ For bulk setup, open **Configure → Import, backup and restore → Import from 
 1. במחשב עם Studio מחובר, פתחו את אפשרויות ההתראות ב־Diagnostics. בחרו רק את מספר הפאנל של האייפד ואת מספר המערכת האמיתי. הפעילו התראות קלט ובדקו בלשונית Notifications שמופיעה שורת לחיצה של כפתור מוכר. אין צורך בפקודות או במחרוזות. [תיעוד HARMAN](https://help.harmanpro.com/en_US/diagnostic-options-for-netlinx-and-nx-series-controllers)
 2. עברו על כפתורי החדר לפי הסדר. כל לחיצה באייפד עדיין מפעילה את הבית. בדקו רק פעולות מוכרות ובטוחות. בסוף הסבב הדביקו ב־HA את השורות ולחצו **זיהוי לחיצות**, או בחרו קובץ טקסט עד 512 KiB.
 3. לחלופין, אם Studio מוסיף שורות לקובץ והדפדפן תומך בכך, לפני הלחיצה הראשונה בחרו **מעקב אחר קובץ מתעדכן**. בחרו במחשב את הקובץ המתאים והשאירו את החלון פתוח. ודאו שהמונה מתקדם. בסוף לחצו **סיום ובדיקה**. במצב הזה נקראות רק התוספות לקובץ אחרי בחירתו.
-4. אם יש כמה מקורות, בחרו את צירוף הפאנל והמערכת המתאים. כל כתובת מופיעה פעם אחת. כתובות קיימות נשמרות ללא שינוי. אפשר להדביק שמות לפי סדר ההופעה הראשון של הכתובות החדשות או להשאיר את הכתובות כשמות. בדקו את השורות, הסירו בחירה ממה שלא זוהה ולחצו **שמירה לקריאה בלבד**. השמירה מסיימת את הסבב, כולל שורות שלא נבחרו.
+4. אם יש כמה מקורות, בחרו את צירוף הפאנל והמערכת המתאים. כל כתובת מופיעה פעם אחת. כבר קיים חיישן חיווי בכתובת של לחיצה? אפשר לסמן במפורש הוספת הצעת כפתור נעולה. השם והחדר נשמרים, ויש לבדוק מחדש קישורים ותוצאות בדיקה שהושפעו. כתובות קיימות אינן משתנות אוטומטית. אפשר להדביק שמות לפי סדר ההופעה הראשון של הכתובות החדשות או להשאיר את הכתובות כשמות. בדקו את השורות, הסירו בחירה ממה שלא זוהה ולחצו **שמירה לקריאה בלבד**. השמירה מסיימת את הסבב, כולל שורות שלא נבחרו.
 5. הלחיצות נשמרות כהצעות לכפתורים. כדי לאפשר שליטה, ודאו שהתוכנית בבקר מטפלת באותן כתובות גם עבור הפאנל הייעודי של HA. רק אז אשרו את הפעולות שנבדקו בהגדרות האינטגרציה. לעולם אל תקצו ל־HA את המספר של האייפד.
 
 **לבדיקה מרחוק** אפשר לפתוח רשומת AMX זמנית עם שדות ריקים ולבחור את [קובץ ההדגמה](examples/studio-demo.txt). שלוש לחיצות אמורות ליצור שתי שורות, הראשונה עם שתי לחיצות. מחקו את הסבב או את רשומת הניסוי. אין לחבר את כתובות ההדגמה לבית.
 
-### משוב חי ללא Studio
+### לימוד לפי שמות ללא Studio
 
-בחיבור AMX פעיל עם פאנל ייעודי או בחיבור ישיר לשער DyNet, בחרו **משוב חי ← התחלת לימוד**. לחצו על פעולה מוכרת אחת בכל פעם והמתינו כשתי שניות בין לחיצות. בסוף לחצו **סיום ובדיקה**. המשובים יישמרו כחיישנים בלבד. גם אירועים אחרים בבית עשויים להופיע, ופעולות שאינן שולחות משוב ל־HA עלולות להיעדר. משוב אינו מזהה בהכרח את כתובת הלחיצה.
+1. כאשר HA מחובר כפאנל AMX פעיל או ישירות לשער DyNet, פתחו **לימוד רציף ← משוב חי ← לימוד לפי שמות**. בשער DyNet ובמצב ההדגמה אפשר לבחור **לימוד לפי שמות** ישירות. השתמשו במסך נוסף לצד האייפד.
+2. הממשק ממלא מראש שמות מרשימת האייפד שטרם נמצאה עבורם התאמה. אפשר להדביק רשימה אחרת. הסירו פעולות שלא בטוח להפעיל. כל שורה היא פעולה אחת, עד 120 שמות שונים ועד 75 תווים לשם.
+3. לחצו **התחלת סבב**. אחרי שלוש שניות הכנה יופיע שם. לחצו על הכפתור המתאים באייפד פעם אחת בזמן שמופיע ״לחצו עכשיו״. יש ארבע שניות ללחיצה ואחריהן שתי שניות המתנה. אם פספסתם, המתינו לשם הבא.
+4. בסיום בדקו את ההצעות. כתובת יכולה לקבל שם רק אם התקבל שינוי או דיווח ראשון בכתובת יחידה באותו שלב, והיא לא נצפתה בשלב אחר או בהפסקות. משוב מאוחר או פעילות אחרת עלולים ליצור הצעה שגויה. משוב חסר לא מזיז את שאר השמות.
+5. רק הצעות חדשות עם התאמה בודדת מסומנות מראש. השמירה יוצרת חיישנים בלבד. אפשר לשמור גם את כל השמות ברשימת האייפד. אם לא מסמנים אף חיישן, בחרו **שמירת הרשימה בלבד**. בסבב הבא אפשר לחזור על השמות שעדיין לא נמצאה להם התאמה.
+
+**לבדיקה בלי ציוד** בחרו בחיבור ההדגמה, פתחו לימוד לפי שמות ולחצו **דימוי משוב** בשלב הראשון והשלישי בלבד. השלב השני אמור להישאר ללא משוב. ההדגמה אינה מפעילה מכשירים בבית.
+
+### סבב חופשי ללא Studio
+
+בחיבור AMX פעיל עם פאנל ייעודי או בחיבור ישיר לשער DyNet, בחרו **משוב חי ← סבב חופשי**. לחצו על פעולה מוכרת אחת בכל פעם והמתינו כשתי שניות בין לחיצות. בסוף לחצו **סיום ובדיקה**. המשובים יישמרו כחיישנים בלבד. גם אירועים אחרים בבית עשויים להופיע, ופעולות שאינן שולחות משוב ל־HA עלולות להיעדר. משוב אינו מזהה בהכרח את כתובת הלחיצה.
 
 האיסוף החי נשמר זמנית בזיכרון עד 20 דקות, 512 קבוצות או 4,096 אירועים. עצירה שומרת את התוצאות לבדיקה כל עוד החיבור טעון ב־HA. הפעלה מחדש או טעינה מחדש של האינטגרציה מוחקת סבב שלא נשמר. שמות שלא נשמרו נשארים זמנית רק בעמוד הפתוח. המסך אינו מזהה שמות או חדרים מתמונת האייפד.
 

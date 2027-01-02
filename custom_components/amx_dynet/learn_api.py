@@ -5,8 +5,9 @@ from uuid import uuid4
 from homeassistant.components import websocket_api
 import voluptuous as vol
 
+from . import review
 from .const import AMX, DEMO, DOMAIN, DYNET
-from .inventory import from_feedback, from_studio, mappings, role
+from .inventory import from_feedback, from_studio, mappings, offer_button, role
 from .profile import MAX_POINTS
 from .studio import parse_notifications
 
@@ -40,9 +41,30 @@ class Session:
             )
         )
 
-    def preview(self, hub):
+    def preview(self, hub, *, pulse=False):
         walk = hub.walk.snapshot()
         groups = walk.pop("groups")
+        guide = hub.walk.guide()
+        if guide and guide["phase"] == "done" and walk["active"]:
+            # The clock can cross the last boundary between snapshots.
+            walk = hub.walk.snapshot()
+            groups = walk.pop("groups")
+        if pulse and guide and walk["active"]:
+            # During paced learning send the current instruction only.
+            current = guide["index"]
+            return {
+                "active": True,
+                "ticket": self.ticket,
+                "source": self.source,
+                "events": walk["events"],
+                "guide": {
+                    "phase": guide["phase"],
+                    "index": current,
+                    "remaining_ms": guide["remaining_ms"],
+                    "labels": guide["labels"],
+                    "current": guide["slots"][current],
+                },
+            }
         sources = self.studio if self.source == "studio" else from_feedback(groups)
         if self.source == "studio":
             walk.update(
@@ -50,6 +72,7 @@ class Session:
             )
         return {
             **walk,
+            "guide": guide,
             "ticket": self.ticket,
             "source": self.source,
             "available": self.available(hub),
@@ -64,6 +87,9 @@ class Session:
                             **row,
                             "role": role(self.source, key),
                             "existing": hub.points.get(key, {}).get("name"),
+                            "can_offer": offer_button(
+                                self.source, key, hub.points.get(key, {})
+                            ),
                         }
                         for key, row in inv.rows.items()
                     ],
@@ -78,7 +104,9 @@ class Session:
         snapshot = walk.snapshot()
         action = msg["action"]
         if action == "start" and not self.source and self.available(hub):
-            if not walk.start():
+            if "labels" in msg and not isinstance(msg["labels"], list):
+                raise ValueError
+            if not walk.start(msg.get("labels")):
                 raise ValueError
             self.source = "live"
         elif action == "stop" and self.source == "live":
@@ -105,12 +133,36 @@ class Session:
             selected = sources.get(msg.get("origin"))
             if not selected:
                 raise ValueError
-            points = mappings(
-                selected, msg.get("names"), self.source, hub.mode, hub.points
-            )
-            hass.config_entries.async_update_entry(
-                entry, options={**entry.options, "points": points}
-            )
+            offers = msg.get("offers", ())
+            names = msg.get("names", {})
+            if not names and not offers and msg.get("checklist") and hub.mode != DEMO:
+                # A completely silent guided pass can still keep its checklist.
+                options = dict(entry.options)
+            else:
+                points = mappings(
+                    selected,
+                    names,
+                    self.source,
+                    hub.mode,
+                    hub.points,
+                    offers=offers,
+                )
+                options = {**entry.options, "points": points}
+            if offers and "review" in options:
+                options["review"] = review.revised(
+                    entry.options, options["points"], hub.devices
+                )
+            if msg.get("checklist"):
+                guide = walk.guide()
+                if not guide:
+                    raise ValueError
+                options["review"] = review.changed(
+                    options.get("review", {}),
+                    {"action": "add", "labels": guide["labels"]},
+                    {},
+                    set(),
+                )
+            hass.config_entries.async_update_entry(entry, options=options)
             walk.clear()
             self.reset()
         else:
@@ -140,11 +192,14 @@ def _loaded(hass, msg):
         vol.Required("entry_id"): str,
         vol.Required("revision"): str,
         vol.Required("action"): vol.In(
-            ["status", "start", "stop", "discard", "save", "import", "sample"]
+            ["status", "pulse", "start", "stop", "discard", "save", "import", "sample"]
         ),
         vol.Optional("ticket"): str,
         vol.Optional("origin"): str,
         vol.Optional("names"): dict,
+        vol.Optional("labels"): list,
+        vol.Optional("offers"): list,
+        vol.Optional("checklist"): bool,
         vol.Optional("text"): str,
         vol.Optional("omitted"): vol.All(int, vol.Range(min=0, max=524288)),
     }
@@ -162,8 +217,11 @@ async def learn(hass, connection, msg):
         hub.learning_session = Session()
     session = hub.learning_session
     action = msg["action"]
-    if action == "status":
-        connection.send_result(msg["id"], session.preview(hub))
+    if action in ("status", "pulse"):
+        if action == "pulse" and msg.get("ticket") != session.ticket:
+            connection.send_error(msg["id"], "stale", "Session changed.")
+            return
+        connection.send_result(msg["id"], session.preview(hub, pulse=action == "pulse"))
         return
     if msg.get("ticket") != session.ticket:
         connection.send_error(msg["id"], "stale", "Session changed.")
@@ -196,6 +254,8 @@ async def learn(hass, connection, msg):
         )
         return
     if action == "save":
-        connection.send_result(msg["id"], {"saved": len(msg["names"])})
+        connection.send_result(
+            msg["id"], {"saved": len(msg.get("names", {})) + len(msg.get("offers", ()))}
+        )
     else:
         connection.send_result(msg["id"], session.preview(hub))

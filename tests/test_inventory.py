@@ -123,6 +123,85 @@ class InventoryTests(unittest.TestCase):
             },
         )
 
+    def test_offer_requires_studio_channel_and_plain_indicator(self):
+        indicator = {"type": "indicator", "name": "Light"}
+        self.assertTrue(inventory.offer_button("studio", CHANNEL, indicator))
+        for source, key, item in (
+            ("live", CHANNEL, indicator),
+            ("studio", LEVEL, indicator),
+            ("studio", "channel 1 0", indicator),
+            ("studio", "channel 01 1", indicator),
+            ("studio", None, indicator),
+            ("studio", CHANNEL, None),
+            ("studio", CHANNEL, {"type": "button"}),
+            ("studio", CHANNEL, {**indicator, "proposal": {"type": "button"}}),
+        ):
+            with self.subTest(source=source, key=key, item=item):
+                self.assertFalse(inventory.offer_button(source, key, item))
+
+    def test_studio_explicit_offer_preserves_existing_indicator_metadata(self):
+        inv = inventory.from_studio([(11001, 7, CHANNEL), (11001, 7, OTHER)])["11001:7"]
+        points = {CHANNEL: {"name": "תאורה", "room": "סלון", "type": "indicator"}}
+        before = deepcopy(points)
+        names = {OTHER: "Other"}
+        plain = inventory.mappings(inv, names, "studio", "amx", points)
+        self.assertEqual(plain[CHANNEL], before[CHANNEL])
+        offered = inventory.mappings(
+            inv, names, "studio", "amx", points, offers=[CHANNEL]
+        )
+        self.assertEqual(points, before)
+        self.assertEqual(offered[OTHER], plain[OTHER])
+        self.assertEqual(
+            offered[CHANNEL], {**before[CHANNEL], "proposal": {"type": "button"}}
+        )
+        with self.assertRaises(ValueError):
+            inventory.mappings(inv, {}, "studio", "amx", offered, offers=[CHANNEL])
+
+    def test_invalid_offers_reject_entire_selection(self):
+        inv = inventory.from_studio([(11001, 7, CHANNEL), (11001, 7, LEVEL)])["11001:7"]
+        points = {
+            CHANNEL: {"type": "indicator", "name": "Lamp"},
+            OTHER: {"type": "indicator", "name": "Not in this source"},
+        }
+        before = deepcopy(points)
+        for offers in (
+            None,
+            CHANNEL,
+            {CHANNEL: True},
+            [[]],
+            [LEVEL],
+            [OTHER],
+            [CHANNEL, OTHER],
+            [CHANNEL, CHANNEL],
+        ):
+            with self.subTest(offers=offers), self.assertRaises(ValueError):
+                inventory.mappings(
+                    inv, {LEVEL: "Value"}, "studio", "amx", points, offers=offers
+                )
+        for source, mode in (("live", "amx"), ("studio", "dynet"), ("live", "dynet")):
+            with self.subTest(source=source, mode=mode), self.assertRaises(ValueError):
+                inventory.mappings(inv, {}, source, mode, points, offers=[CHANNEL])
+        with self.assertRaises(ValueError):
+            inventory.mappings(
+                inv, {CHANNEL: "Rename"}, "studio", "amx", points, offers=[CHANNEL]
+            )
+        self.assertEqual(points, before)
+
+    def test_offer_only_at_full_capacity(self):
+        inv = inventory.from_studio([(11001, 7, CHANNEL), (11001, 7, LEVEL)])["11001:7"]
+        points = {
+            f"channel 1 {n}": {"name": f"Point {n}", "type": "indicator"}
+            for n in range(1, 513)
+        }
+        result = inventory.mappings(inv, {}, "studio", "amx", points, offers=[CHANNEL])
+        self.assertEqual(len(result), 512)
+        self.assertEqual(result[CHANNEL]["proposal"], {"type": "button"})
+        with self.assertRaises(ValueError):
+            inventory.mappings(
+                inv, {LEVEL: "New"}, "studio", "amx", points, offers=[CHANNEL]
+            )
+        self.assertNotIn("proposal", points[CHANNEL])
+
     def test_invalid_selection_never_partially_writes(self):
         live = inventory.from_feedback([[CHANNEL], [LEVEL], [OTHER]])["live"]
         points = {OTHER: {"type": "button", "name": "Protected existing control"}}

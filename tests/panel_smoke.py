@@ -48,7 +48,10 @@ async def demo_walk(learn, entry, guest):
     await learn(entry, "start", idle, ws=guest, expect="unauthorized")
     await learn(entry, "start", expect="stale")
     live = await learn(entry, "start", idle)
-    check(live["active"] and live["source"] == "live", "demo started")
+    check(
+        live["active"] and live["source"] == "live" and live["guide"] is None,
+        "unguided demo started",
+    )
     await learn(entry, "stop", idle, expect="stale")
     await learn(entry, "discard", live, expect="invalid")
     for _ in range(3):
@@ -66,6 +69,130 @@ async def demo_walk(learn, entry, guest):
     cleared = await learn(entry, "discard", stopped)
     check(not cleared["source"] and not cleared["events"], "demo discarded")
     print("Demo learning, admin-only access, stale tickets and discard PASS")
+
+
+async def guided_demo(learn, entry, guest):
+    """Check authorization, input validation and phase changes via the real API."""
+    idle = await learn(entry)
+    labels = ["מנורת שולחן"]
+    await learn(entry, "start", idle, ws=guest, labels=labels, expect="unauthorized")
+    for invalid in (
+        [],
+        [" "],
+        ["Lamp", "Lamp"],
+        ["a" * 76],
+        [str(i) for i in range(121)],
+    ):
+        await learn(entry, "start", idle, labels=invalid, expect="invalid")
+    check(await learn(entry) == idle, "rejected starts preserve the idle session")
+
+    with patch(
+        "custom_components.amx_dynet.learning.monotonic", return_value=100.0
+    ) as clock:
+        live = await learn(entry, "start", idle, labels=labels)
+        guide = live["guide"]
+        check(
+            live["active"]
+            and guide["labels"] == labels
+            and guide["phase"] == "intro"
+            and 0 < guide["remaining_ms"] <= 3000,
+            "guided introduction",
+        )
+        await learn(entry, "pulse", idle, expect="stale")
+        await learn(entry, "pulse", live, ws=guest, expect="unauthorized")
+        await learn(entry, "sample", live, ws=guest, expect="unauthorized")
+        clock.return_value += 4
+        pulse = await learn(entry, "pulse", live)
+        check(
+            pulse["ticket"] == live["ticket"]
+            and pulse["guide"]["current"]["name"] == labels[0]
+            and pulse["guide"]["phase"] == "press"
+            and "origins" not in pulse,
+            "pulse carries only current instructions, without the inventory",
+        )
+        live = await learn(entry, "sample", live)
+        check(
+            live["events"] == 1
+            and live["guide"]["phase"] == "press"
+            and live["guide"]["index"] == 0,
+            "only authorized demo input reaches the current step",
+        )
+        clock.return_value += 4
+        check((await learn(entry))["guide"]["phase"] == "rest", "rest interval")
+        clock.return_value += 2
+        done = await learn(entry, "pulse", live)
+        check(
+            not done["active"]
+            and done["reason"] == "completed"
+            and done["guide"]["phase"] == "done"
+            and done["guide"]["slots"][0]["status"] == "unique"
+            and "live" in done["origins"],
+            "automatic completion returns a full preview on the next pulse",
+        )
+        cleared = await learn(entry, "discard", done)
+        check(cleared["guide"] is None and not cleared["events"], "drop guide data")
+    print("Guided demo phases, guest denial and rejected labels PASS")
+
+
+async def guided_dynet(hass, learn, entry, writer, wait_for_status):
+    """A silent first action must not take the second action's feedback."""
+    labels = ["ללא משוב", "אור במטבח"]
+    with patch(
+        "custom_components.amx_dynet.learning.monotonic", return_value=100.0
+    ) as clock:
+        await learn(entry, "start", await learn(entry), labels=labels)
+        # First press window (3–7 s) is silent. Report in the second (9–13 s).
+        clock.return_value += 10
+        writer.write(DynetPacket.report_channel_level_packet(3, 5, 1, 1).msg)
+        await writer.drain()
+        live = await wait_for_status(lambda status: status["events"])
+        check(live["guide"]["index"] == 1, "second action receives the report")
+        clock.return_value += 6
+        done = await learn(entry)
+        first, second = done["guide"]["slots"]
+        check(
+            done["reason"] == "completed"
+            and first["status"] == "missing"
+            and not first["key"]
+            and second["status"] == "unique"
+            and second["key"] == "light 3 5"
+            and second["name"] == labels[1],
+            "missing first action leaves second suggestion aligned",
+        )
+        saved = await learn(
+            entry,
+            "save",
+            done,
+            origin="live",
+            names={second["key"]: second["name"]},
+            checklist=True,
+        )
+    await hass.async_block_till_done()
+    check(
+        saved == {"saved": 1}
+        and entry.options["review"]["labels"] == labels
+        and not entry.options["review"]["marks"]
+        and entry.runtime_data.points["light 3 5"]
+        == {"name": labels[1], "type": "value"}
+        and hass.states.get("sensor.amx_dynet_dynet_light_3_5") is not None
+        and hass.states.get("light.amx_dynet_dynet_light_3_5") is None,
+        "guided save keeps the silent label on the checklist and creates only a sensor",
+    )
+    before = dict(entry.runtime_data.points)
+    silent = await learn(entry, "start", await learn(entry), labels=["בדיקה שנייה"])
+    stopped = await learn(entry, "stop", silent)
+    await learn(entry, "save", stopped, origin="live", names={}, expect="invalid")
+    result = await learn(
+        entry, "save", stopped, origin="live", names={}, checklist=True
+    )
+    await hass.async_block_till_done()
+    check(
+        result == {"saved": 0}
+        and entry.options["review"]["labels"] == labels + ["בדיקה שנייה"]
+        and entry.runtime_data.points == before,
+        "no signals saves only names",
+    )
+    print("Guided DyNet missing step, aligned feedback and read-only save PASS")
 
 
 async def studio_import(hass, learn, entry, guest):
@@ -100,8 +227,9 @@ Unrecognized fixture line
         rows["channel 1 61"]["hits"] == 2
         and rows["channel 1 61"]["role"] == "button"
         and rows["level 1 4"]["role"] == "value"
-        and rows["channel 1 45"]["existing"] == "חיווי אור",
-        "grouped presses, levels and existing mapping",
+        and rows["channel 1 45"]["existing"] == "חיווי אור"
+        and {key for key, row in rows.items() if row["can_offer"]} == {"channel 1 45"},
+        "only the existing indicator is eligible for a button proposal",
     )
     names = {"channel 1 61": "תאורה", "level 1 4": "עוצמה"}
     await learn(entry, "discard", idle, expect="stale")
@@ -160,6 +288,44 @@ Unrecognized fixture line
     check(entry.modified_at == saved_revision, "duplicate import leaves options intact")
     print("Studio origins, atomic read-only save, stale revisions and duplicates PASS")
 
+    # A separate explicit choice can propose an existing channel as a button.
+    preview = await learn(entry, "import", await learn(entry), text=text)
+    key = "channel 1 45"
+    offer = {"offers": [key], "names": {}}
+    await learn(
+        entry, "save", preview, origin=origin, ws=guest, **offer, expect="unauthorized"
+    )
+    await learn(entry, "save", preview, origin="11002:7", **offer, expect="invalid")
+    await learn(
+        entry,
+        "save",
+        preview,
+        origin=origin,
+        offers=[key, key],
+        names={},
+        expect="invalid",
+    )
+    check(entry.modified_at == saved_revision, "rejected offers are atomic")
+    result = await learn(entry, "save", preview, origin=origin, **offer)
+    await hass.async_block_till_done()
+    check(
+        result == {"saved": 1}
+        and entry.runtime_data.points[key]
+        == {**before["points"][key], "proposal": {"type": "button"}}
+        and key not in entry.options["review"]["marks"]
+        and hass.states.get("binary_sensor.amx_dynet_amx_channel_1_45") is not None
+        and hass.states.get("button.amx_dynet_amx_channel_1_45") is None,
+        "a proposal preserves the sensor, invalidates old marks and cannot activate a button",
+    )
+    again = await learn(entry, "import", await learn(entry), text=text)
+    check(
+        not any(row["can_offer"] for row in again["origins"][origin]["rows"]),
+        "no new proposal for a channel with a pending proposal",
+    )
+    await learn(entry, "save", again, origin=origin, **offer, expect="invalid")
+    await learn(entry, "discard", again)
+    print("Studio existing-indicator offer, source isolation and repeat guard PASS")
+
 
 async def live_walk(hass, learn, setup):
     """Feed an actual HA hub from a DyNet peer confined to loopback."""
@@ -199,6 +365,15 @@ async def live_walk(hass, learn, setup):
                     dy, "save", live, origin="live", names=names, expect="invalid"
                 )
                 stopped = await learn(dy, "stop", live)
+                await learn(
+                    dy,
+                    "save",
+                    stopped,
+                    origin="live",
+                    names=names,
+                    checklist=True,
+                    expect="invalid",
+                )
                 await learn(dy, "save", stopped, origin="live", names=names)
                 await hass.async_block_till_done()
                 check(
@@ -206,6 +381,7 @@ async def live_walk(hass, learn, setup):
                     == {"light 3 2": {"type": "value", "name": "בדיקה"}},
                     "live signal saved only as sensor",
                 )
+                await guided_dynet(hass, learn, dy, writer, wait_for_status)
                 await learn(dy, "start", await learn(dy))
                 writer.write(DynetPacket.report_channel_level_packet(3, 4, 1, 1).msg)
                 writer.write_eof()
@@ -313,6 +489,7 @@ async def run(hass):
                     )
                     print("module fetch", filename, response.status, len(body))
             await demo_walk(learn, entry, guest)
+            await guided_demo(learn, entry, guest)
             await rpc(guest, expect="unauthorized")
             snapshot = (await rpc(admin))["current"]
             check(

@@ -200,7 +200,7 @@ async def async_attach(hass, entry):
                 PANEL,
                 sidebar_title="AMX & DyNet",
                 sidebar_icon="mdi:home-switch",
-                module_url=MODULE + "?v=0.5.0",
+                module_url=MODULE + "?v=0.6.0",
                 require_admin=True,
             )
         shared["entries"].add(entry.entry_id)
